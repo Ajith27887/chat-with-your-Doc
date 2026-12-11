@@ -40,7 +40,13 @@ There's no test framework set up yet.
 
 ## Environment
 
-Copy `.env.example` to `backend/.env` (the backend loads it with `dotenv/config`, and so does `drizzle.config.ts`). In the example, `DATABASE_URL` points at port **5432**, for a local Postgres. With docker compose, change it to **5433**. The frontend reads `NEXT_PUBLIC_API_URL`.
+Copy `.env.example` to `backend/.env` (the backend loads it with `dotenv/config`, and so does `drizzle.config.ts`). In the example, `DATABASE_URL` uses port **5433**, which is where the docker compose database listens. Change it to 5432 for a Postgres installed directly on your machine. The frontend reads `NEXT_PUBLIC_API_URL`.
+
+## Working on features
+
+- At the start of a session, read `claude-progress.md` and `feature_list.json`. Choose the first feature in the list that's still `"passes": false` (the list is in dependency order) and work on that one only.
+- Set a feature's `passes` to `true` only after you've checked every one of its `steps` against the running app. In `feature_list.json`, change nothing else: don't remove, reword or reorder features, or edit their steps.
+- At the end of a session, add an entry at the top of the session log in `claude-progress.md`: what changed, how you checked it, and any open questions. Update its "Current state" section too.
 
 ## Rules
 
