@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   boolean,
   check,
+  customType,
   foreignKey,
   index,
   integer,
@@ -126,6 +127,60 @@ export const documentVersions = pgTable(
     check(
       "document_versions_warnings_is_array",
       sql`jsonb_typeof(${t.warnings}) = 'array'`,
+    ),
+  ],
+);
+
+// Drizzle has no built-in tsvector column type.
+const tsvector = customType<{ data: string }>({
+  dataType: () => "tsvector",
+});
+
+export const chunkKind = pgEnum("chunk_kind", ["text", "table"]);
+
+// A piece of a document version, embedded for retrieval. A table is always one
+// chunk (kind = table) in markdown, never split mid-row. content is untrusted
+// document text: send it to the model only as fenced data, never as
+// instructions.
+export const chunks = pgTable(
+  "chunks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    // Must equal the version's owner: the composite FK below refuses anything else.
+    userId: uuid("user_id").notNull(),
+    versionId: uuid("version_id").notNull(),
+    // 0, 1, 2… in reading order within the version.
+    chunkIndex: integer("chunk_index").notNull(),
+    kind: chunkKind("kind").notNull().default("text"),
+    sectionTitle: text("section_title"),
+    // 1-based, inclusive. Null for formats without pages (e.g. DOCX).
+    pageStart: integer("page_start"),
+    pageEnd: integer("page_end"),
+    // Markdown.
+    content: text("content").notNull(),
+    embedding: embeddingColumn().notNull(),
+    tsv: tsvector("tsv")
+      .notNull()
+      .generatedAlwaysAs(sql`to_tsvector('english', content)`),
+  },
+  (t) => [
+    foreignKey({
+      name: "chunks_version_fk",
+      columns: [t.versionId, t.userId],
+      foreignColumns: [documentVersions.id, documentVersions.userId],
+    }).onDelete("cascade"),
+    // Also serves the FK's cascade lookups (version_id is the leading column).
+    unique("chunks_version_id_chunk_index_unique").on(t.versionId, t.chunkIndex),
+    index("chunks_user_id_idx").on(t.userId),
+    index("chunks_embedding_hnsw_idx").using("hnsw", t.embedding.op("vector_cosine_ops")),
+    index("chunks_tsv_gin_idx").using("gin", t.tsv),
+    check("chunks_chunk_index_nonnegative", sql`${t.chunkIndex} >= 0`),
+    // Both null, or both set with 1 <= start <= end. The IS NOT NULLs matter:
+    // without them a lone page_start makes the expression NULL, which a CHECK
+    // accepts.
+    check(
+      "chunks_page_range",
+      sql`(${t.pageStart} IS NULL AND ${t.pageEnd} IS NULL) OR (${t.pageStart} IS NOT NULL AND ${t.pageEnd} IS NOT NULL AND ${t.pageStart} >= 1 AND ${t.pageEnd} >= ${t.pageStart})`,
     ),
   ],
 );

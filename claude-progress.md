@@ -6,8 +6,8 @@ Read this file and `feature_list.json` at the start of each session. Add a new e
 
 - **Done:** the database container and the backend skeleton (see the session log).
 - **Done:** embedding size chosen: `EMBEDDING_DIM = 768` for `gemini-embedding-2`, in `backend/src/embeddings/config.ts`.
-- **Done:** migrations `0000_enable_pgvector` (custom SQL), `0001_users`, `0002_documents`, `0003_documents_id_user_id_unique` and `0004_document_versions` are applied to the docker compose database.
-- **Next:** 4f (chunks): reference `document_versions` with a composite FK on `(version_id, user_id)`, and build the vector column with `embeddingColumn()` from `src/db/schema.ts`. `feature_list.json` is still empty, so the work is tracked by the numbered checklist (4a, 4b…) instead.
+- **Done:** migrations `0000`–`0006` are applied to the docker compose database: pgvector, `users`, `documents`, `document_versions`, `chunks`.
+- **Next:** the schema is complete through 4f. The next step in the checklist builds on these tables (auth or upload/ingestion).
 - **Uncommitted changes:** see `git status`.
 
 ## How to get running
@@ -24,6 +24,15 @@ npm run dev:frontend             # http://localhost:3000
 ---
 
 ## Session log
+
+### 2026-12-11 (4f: chunks table)
+
+- `chunks` in `src/db/schema.ts`. Columns: `id`, `user_id`, `version_id`, `chunk_index` (≥ 0), `kind` (enum `chunk_kind`: text/table, default text), `section_title`, `page_start`/`page_end` (1-based, inclusive; both null for page-less formats such as DOCX), `content` (markdown), `embedding` (`embeddingColumn()`, vector(768), **NOT NULL**, so embed before inserting), `tsv` (`tsvector GENERATED ALWAYS AS (to_tsvector('english', content)) STORED`).
+- Drizzle can express all of it, so there's no custom SQL: `tsv` uses a small `customType` (Drizzle has no tsvector) plus `.generatedAlwaysAs(...)`. Drizzle leaves it out of inserts.
+- Constraints and indexes: the composite FK `(version_id, user_id) → document_versions(id, user_id) ON DELETE CASCADE`; unique `(version_id, chunk_index)` (also covers the cascade lookups); an HNSW index on `embedding vector_cosine_ops`; a GIN index on `tsv`; an index on `user_id`; the check `chunks_page_range` (both pages null, or both set with 1 ≤ start ≤ end).
+- **Migration 0006:** the first version of `chunks_page_range` let a lone `page_start` through, because `NULL >= 5` makes the CHECK expression NULL, and a CHECK accepts NULL. 0005 was already applied, so the fix is a generated follow-up migration (`0006_chunks_page_range_not_null`) instead of an edit to the database.
+- Checked, in transactions that were rolled back (through Drizzle and through psql): an insert filled `tsv` (`'grow':5 'quarter':2 'quick':6 'revenu':3`) and `websearch_to_tsquery('revenue grow')` matched it; cosine distance to itself was 0; a table chunk without pages was accepted. These were refused: another user's `user_id` (`chunks_version_fk`, the "Done when" condition), a duplicate chunk_index, end < start, only page_start, only page_end, page 0, a 3-dim embedding, and writing `tsv` directly. Deleting the version cascaded to its chunks. All tables are empty afterwards. Typecheck and `db:migrate` pass.
+- **For the ingestion step:** `content` is untrusted document text. Step 12 must fence it as data when it's sent to the model.
 
 ### 2026-12-11 (4e: document_versions table)
 

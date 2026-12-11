@@ -1,0 +1,2 @@
+ALTER TABLE "chunks" DROP CONSTRAINT "chunks_page_range";--> statement-breakpoint
+ALTER TABLE "chunks" ADD CONSTRAINT "chunks_page_range" CHECK (("chunks"."page_start" IS NULL AND "chunks"."page_end" IS NULL) OR ("chunks"."page_start" IS NOT NULL AND "chunks"."page_end" IS NOT NULL AND "chunks"."page_start" >= 1 AND "chunks"."page_end" >= "chunks"."page_start"));
