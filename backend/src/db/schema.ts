@@ -9,6 +9,7 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   unique,
@@ -171,6 +172,9 @@ export const chunks = pgTable(
     }).onDelete("cascade"),
     // Also serves the FK's cascade lookups (version_id is the leading column).
     unique("chunks_version_id_chunk_index_unique").on(t.versionId, t.chunkIndex),
+    // Target of message_citations' (chunk_id, user_id) FK, so a message can
+    // only cite its owner's chunks.
+    unique("chunks_id_user_id_unique").on(t.id, t.userId),
     // Every search filters by user and active version. user_id leads, so this
     // also serves user-only lookups.
     index("chunks_user_id_version_id_idx").on(t.userId, t.versionId),
@@ -184,5 +188,83 @@ export const chunks = pgTable(
       "chunks_page_range",
       sql`(${t.pageStart} IS NULL AND ${t.pageEnd} IS NULL) OR (${t.pageStart} IS NOT NULL AND ${t.pageEnd} IS NOT NULL AND ${t.pageStart} >= 1 AND ${t.pageEnd} >= ${t.pageStart})`,
     ),
+  ],
+);
+
+// A chat thread. Owned by one user; deleting the user removes it.
+export const conversations = pgTable(
+  "conversations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    // Lists a user's conversations, newest first.
+    index("conversations_user_id_created_at_idx").on(t.userId, t.createdAt),
+    // Target of messages' (conversation_id, user_id) FK.
+    unique("conversations_id_user_id_unique").on(t.id, t.userId),
+  ],
+);
+
+export const messageRole = pgEnum("message_role", ["user", "assistant"]);
+
+// One turn in a conversation. Deleting the conversation removes its messages.
+export const messages = pgTable(
+  "messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    conversationId: uuid("conversation_id").notNull(),
+    // Same as the conversation's owner (enforced by the composite FK below).
+    userId: uuid("user_id").notNull(),
+    role: messageRole("role").notNull(),
+    content: text("content").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      name: "messages_conversation_fk",
+      columns: [t.conversationId, t.userId],
+      foreignColumns: [conversations.id, conversations.userId],
+    }).onDelete("cascade"),
+    // Reads a conversation's history in order; also serves the FK's cascade.
+    index("messages_conversation_id_created_at_idx").on(t.conversationId, t.createdAt),
+    // Target of message_citations' (message_id, user_id) FK.
+    unique("messages_id_user_id_unique").on(t.id, t.userId),
+  ],
+);
+
+// The chunks an assistant message cited. Snippets are read from the chunk, not
+// copied here. Both FKs are composite with user_id, so a citation, its message
+// and its chunk always belong to the same user. Deleting a chunk (or its
+// version or document) removes its citation rows. Step 10: rewrite the content
+// of the cited assistant messages to "Source deleted" in the same transaction
+// and *before* deleting the document, because after the cascade the rows that
+// identify those messages are gone.
+export const messageCitations = pgTable(
+  "message_citations",
+  {
+    messageId: uuid("message_id").notNull(),
+    chunkId: uuid("chunk_id").notNull(),
+    userId: uuid("user_id").notNull(),
+  },
+  (t) => [
+    primaryKey({ name: "message_citations_pk", columns: [t.messageId, t.chunkId] }),
+    foreignKey({
+      name: "message_citations_message_fk",
+      columns: [t.messageId, t.userId],
+      foreignColumns: [messages.id, messages.userId],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "message_citations_chunk_fk",
+      columns: [t.chunkId, t.userId],
+      foreignColumns: [chunks.id, chunks.userId],
+    }).onDelete("cascade"),
+    // A version's chunks are deleted in bulk; each needs a fast citation
+    // lookup. The primary key already covers lookups by message_id.
+    index("message_citations_chunk_id_idx").on(t.chunkId),
   ],
 );

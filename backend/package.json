@@ -10,7 +10,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:check": "tsx src/scripts/db-check.ts",
-    "test:search": "tsx src/scripts/test-search.ts"
+    "test:search": "tsx src/scripts/test-search.ts",
+    "test:chat-schema": "tsx src/scripts/test-chat-schema.ts"
   },
   "keywords": [],
   "author": "",

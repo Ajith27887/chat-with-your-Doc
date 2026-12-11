@@ -57,6 +57,20 @@
       "when": 1797007283332,
       "tag": "0007_superb_hex",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797011264372,
+      "tag": "0008_chunks_id_user_id_unique",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797011277195,
+      "tag": "0009_chat_tables",
+      "breakpoints": true
     }
   ]
 }

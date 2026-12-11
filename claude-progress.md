@@ -6,10 +6,10 @@ Read this file and `feature_list.json` at the start of each session. Add a new e
 
 - **Done:** the database container and the backend skeleton (see the session log).
 - **Done:** embedding size chosen: `EMBEDDING_DIM = 768` for `gemini-embedding-2`, in `backend/src/embeddings/config.ts`.
-- **Done:** migrations `0000`–`0007` are applied to the docker compose database: pgvector, `users`, `documents`, `document_versions`, `chunks`, and the search indexes (4g).
+- **Done:** migrations `0000`–`0009` are applied to the docker compose database: pgvector, `users`, `documents`, `document_versions`, `chunks`, the search indexes (4g), and the chat tables `conversations`, `messages`, `message_citations` (4h).
 - **Done:** every pooled connection runs with `hnsw.iterative_scan = relaxed_order` (`src/db/client.ts`).
 - **Done:** the vector half of Step 11: `vectorSearch()` in `backend/src/search/vector-search.ts` (MATERIALIZED CTE with 40 candidates, then a second sort by exact distance down to the top 20). Full-text search, RRF and the refusal threshold are still to do.
-- **Next:** the schema is complete through 4g. The next step in the checklist builds on these tables (auth or upload/ingestion).
+- **Next:** the schema is complete through 4h. The next step in the checklist builds on these tables (auth or upload/ingestion).
 - **Uncommitted changes:** see `git status`.
 
 ## How to get running
@@ -26,6 +26,16 @@ npm run dev:frontend             # http://localhost:3000
 ---
 
 ## Session log
+
+### 2026-12-11 (4h: conversations, messages, message_citations)
+
+- New tables in `src/db/schema.ts`, using the same owner-checked composite-FK pattern as the document tables:
+  - `conversations`: `id`, `user_id` → `users` ON DELETE CASCADE, `title`, `created_at`. Index `(user_id, created_at)`; unique `(id, user_id)`.
+  - `messages`: `id`, `conversation_id`, `user_id`, `role` (enum `message_role`: user/assistant), `content`, `created_at`. FK `(conversation_id, user_id)` → `conversations(id, user_id)` ON DELETE CASCADE. Index `(conversation_id, created_at)`; unique `(id, user_id)`.
+  - `message_citations`: `message_id`, `chunk_id`, `user_id`; PK `(message_id, chunk_id)`. FK `(message_id, user_id)` → `messages` and FK `(chunk_id, user_id)` → `chunks`, both ON DELETE CASCADE, so a message can only cite its owner's chunks. Index on `chunk_id` for the bulk cascade when a version's chunks are deleted. Snippets aren't copied; read them from `chunks`.
+- `chunks` got a unique `(id, user_id)` as the FK target, in its own migration `0008_chunks_id_user_id_unique` (the same precaution as 0003). The tables are `0009_chat_tables`; I checked that the FKs come after the inline uniques.
+- **For Step 10:** deleting a document cascades away its citation rows, so rewrite the cited assistant messages to "Source deleted" in the same transaction, *before* the delete. After the cascade, nothing records which messages cited it.
+- Checked with a new saved test, **`npm --prefix backend run test:chat-schema`** (`src/scripts/test-chat-schema.ts`, rolled-back transactions, exits 1 on failure). It checks that deleting a chunk removes its citation rows and keeps the message, and that deleting a conversation removes its messages and their citations (the two "done when" conditions). Deleting a document removes its citations. Deleting a user removes their conversations. These are refused: a nonexistent chunk, another user's chunk, a mismatched user_id on a citation or a message, a duplicate citation, and an unknown role. All pass. `test:search`, `db:check` and typecheck also pass. `\d message_citations` shows both FKs with ON DELETE CASCADE. All chat tables are empty afterwards.
 
 ### 2026-12-11 (4g-fix: re-sort after relaxed_order)
 

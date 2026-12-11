@@ -1,0 +1,1 @@
+ALTER TABLE "chunks" ADD CONSTRAINT "chunks_id_user_id_unique" UNIQUE("id","user_id");
