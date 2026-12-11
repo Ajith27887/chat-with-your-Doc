@@ -2,6 +2,7 @@ import { Router } from "express";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db/client.js";
+import { env } from "../env.js";
 import { users } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import { type GoogleVerifier, verifyGoogleIdToken } from "./google.js";
@@ -38,6 +39,12 @@ export function createAuthRouter({ verifyGoogle = verifyGoogleIdToken }: { verif
 
     setSessionCookie(res, signSession(user!.id));
     res.json({ user });
+  });
+
+  // Public settings the sign-in page needs. The client ID isn't a secret: Google
+  // puts it in every ID token it issues for this app.
+  router.get("/config", (_req, res) => {
+    res.json({ googleClientId: env.GOOGLE_CLIENT_ID || null });
   });
 
   router.post("/logout", (_req, res) => {

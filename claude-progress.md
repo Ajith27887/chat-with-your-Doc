@@ -12,7 +12,8 @@ Read this file and `feature_list.json` at the start of each session. Add a new e
 - **Done:** `npm run migrate` (programmatic migrator) and `npm run verify:db` (one check per condition), both from the repo root (4i).
 - **Done:** Step 5, the auth API, using **Google sign-in only** (the user chose this over email/password + Argon2). `POST /auth/google`, `POST /auth/logout`, `GET /auth/me`, and `requireAuth` from `src/auth/require-auth.ts` for protected routes. Migrations through `0011`.
 - `GOOGLE_CLIENT_ID` is set in `backend/.env`, and the Authorized JavaScript origins include `http://localhost:3000`.
-- **Next:** the step after auth in the checklist. The next step in the checklist builds on these tables (auth or upload/ingestion).
+- **Done:** Step 6, the frontend skeleton: `/login` and `/signup` (Google button), the `(app)` route group guarded by `AuthGuard`, and `src/lib/api.ts` (every call sends `credentials: "include"`). The frontend needs `frontend/.env.local` with `NEXT_PUBLIC_API_URL=http://localhost:4000` (gitignored; created this session).
+- **Next:** the step after the frontend skeleton in the checklist. The next step in the checklist builds on these tables (auth or upload/ingestion).
 - **Uncommitted changes:** see `git status`.
 
 ## How to get running
@@ -29,6 +30,20 @@ npm run dev:frontend             # http://localhost:3000
 ---
 
 ## Session log
+
+### 2026-12-12 (Step 6: frontend skeleton + auth pages)
+
+- **Backend:** `GET /auth/config` → `{ googleClientId }` (public, no auth), so the frontend gets the client ID from `backend/.env` and there's no copy in a frontend env. `test:auth` checks it.
+- **Frontend** (`frontend/src/`):
+  - `lib/api.ts`: `api()` with `NEXT_PUBLIC_API_URL`, `credentials: "include"`, a JSON body, and `ApiError(status, message)` from the backend's `{ error: { message } }`. Helpers `getMe()` (null on 401), `signInWithGoogle()`, `logout()`, `getAuthConfig()`.
+  - `lib/google-identity.d.ts`: minimal GIS types (no new dependency).
+  - `components/google-sign-in.tsx`: loads the GIS script with `next/script` `onReady`, renders Google's button ("Sign in with" / "Sign up with"), posts the credential, then goes to `?next=` (only same-site paths starting with a single `/`). It redirects away if you're already signed in.
+  - `components/auth-card.tsx` and `app/(auth)/login`, `app/(auth)/signup`: one card in two modes. The button sits in `<Suspense>` for `useSearchParams`.
+  - `components/auth-guard.tsx`, used by `app/(app)/layout.tsx`: checks `/auth/me` once. Logged out → `/login?next=<path>`. It renders the header with the email and **Log out**. **It always renders `{children}`**, and pages wait with `<SignedIn>{(user) => …}</SignedIn>`. My first version held back children until the user loaded, and Next 16's dev validation logged "Could not validate that a segment in your UI has instant navigation" (doc: `messages/instant-unrendered-segment.md`, "move auth checks into the page").
+  - `app/(app)/page.tsx` + `home.tsx`: a placeholder home. Removed the stock `app/page.tsx` and `public/*.svg`. The root layout's title is now "Chat with your docs".
+- **Env:** created `frontend/.env.local` (`NEXT_PUBLIC_API_URL=http://localhost:4000`, gitignored). The root `.env.example` now says to copy its frontend lines there.
+- **Checked:** frontend lint, `tsc --noEmit` and `next build` (all 4 routes static); backend typecheck and `test:auth`. In Chrome against both dev servers: `/` while logged out → `/login?next=%2F`; the Login ↔ Sign up links work; the button text is right; after the guard fix the console has no errors. **The user signed up and then logged in with Google in the browser** and landed on `/` ("You're signed in" with their email); Log out → `/login`; `/` → redirected again. In a second run the user confirmed that **reloading `/` keeps them signed in** (the session cookie persists).
+- **Note:** `tsc --noEmit` can fail on stale `.next/**/types/validator.ts` after a route is removed. A `next build` (or `next dev`) regenerates them.
 
 ### 2026-12-11 (Step 5: auth API, Google sign-in)
 

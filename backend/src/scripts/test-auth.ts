@@ -98,6 +98,13 @@ try {
   const cleared = out.headers.getSetCookie().find((c) => c.startsWith("session=")) ?? "";
   check("POST /auth/logout → 204 and clears the cookie", out.status === 204 && /Expires=Thu, 01 Jan 1970/i.test(cleared));
 
+  console.log("Config");
+  const config = (await (await fetch(`${base}/auth/config`)).json()) as { googleClientId: string | null };
+  check(
+    "GET /auth/config returns the Google client ID (or null when unset), without auth",
+    config.googleClientId === (env.GOOGLE_CLIENT_ID || null),
+  );
+
   console.log("Real Google verifier");
   const real = createApp().listen(0);
   await new Promise((resolve) => real.once("listening", resolve));
