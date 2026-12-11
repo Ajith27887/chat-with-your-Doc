@@ -6,6 +6,7 @@ Read this file and `feature_list.json` at the start of each session. Add a new e
 
 - **Done:** the database container and the backend skeleton (see the session log).
 - **Done:** embedding size chosen: `EMBEDDING_DIM = 768` for `gemini-embedding-2`, in `backend/src/embeddings/config.ts`.
+- **Done:** migrations `0000_enable_pgvector` (custom SQL) and `0001_users` are applied to the docker compose database.
 - **Next:** `feature_list.json` is empty, so add features to it before starting new work. The schema (`db-schema`) should build its vector column with `embeddingColumn()` from `src/db/schema.ts`.
 - **Uncommitted changes:** see `git status`. The backend skeleton and the `.env.example` port change aren't committed yet.
 
@@ -23,6 +24,12 @@ npm run dev:frontend             # http://localhost:3000
 ---
 
 ## Session log
+
+### 2026-12-11 (pgvector + users)
+
+- `drizzle/0000_enable_pgvector.sql`: custom migration made with `drizzle-kit generate --custom`; it holds only `CREATE EXTENSION IF NOT EXISTS vector;`.
+- `users` table in `src/db/schema.ts` (migration `0001_users.sql`, generated): `id` uuid PK `gen_random_uuid()`, `email` text unique, `password_hash` text, `created_at` timestamptz default now(). The check constraint `users_email_lowercase` (`email = lower(email)`) rejects mixed-case emails, so the code must lowercase them before inserting (e.g. in the zod schema for signup and login).
+- Checked: `npm run db:migrate` succeeded. `\dx` lists `vector 1.0.0`. In a transaction that was rolled back, inserting and selecting a user worked, `Test@Example.com` hit the check constraint, and a duplicate email hit the unique constraint. The table is empty afterwards. The backend typecheck passes.
 
 ### 2026-12-11 (embedding size)
 
