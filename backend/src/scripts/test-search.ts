@@ -15,6 +15,7 @@ import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { db, pool } from "../db/client.js";
 import { EMBEDDING_DIM } from "../embeddings/config.js";
+import { searchableChunksFilter } from "../search/filter.js";
 import { vectorSearch } from "../search/vector-search.js";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -118,9 +119,7 @@ async function checkSearch(forceHnsw: boolean) {
       }
       const plan = await tx.execute(sql`explain
         select id from chunks c
-        where c.user_id = ${userA}
-          and c.version_id in (select v.id from document_versions v
-                               where v.user_id = ${userA} and v.is_active)
+        where ${searchableChunksFilter(userA)}
         order by c.embedding <=> ${JSON.stringify(query)}::vector limit 40`);
       const usesHnsw = plan.rows.some((r) => String(r["QUERY PLAN"]).includes("chunks_embedding_hnsw_idx"));
       if (forceHnsw) check(`[${label}] planner uses the HNSW index`, usesHnsw);

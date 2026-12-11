@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { EMBEDDING_DIM } from "../embeddings/config.js";
+import { searchableChunksFilter } from "./filter.js";
 
 // Vector half of the search (Step 11).
 //
@@ -27,14 +28,14 @@ export type VectorHit = {
   distance: number;
 };
 
-type Executor = Pick<typeof db, "execute">;
+export type Executor = Pick<typeof db, "execute">;
 
 export async function vectorSearch(
   userId: string,
   queryEmbedding: number[],
-  opts: { limit?: number; candidates?: number; executor?: Executor } = {},
+  opts: { limit?: number; candidates?: number; documentIds?: readonly string[]; executor?: Executor } = {},
 ): Promise<VectorHit[]> {
-  const { limit = 20, candidates = 40, executor = db } = opts;
+  const { limit = 20, candidates = 40, documentIds, executor = db } = opts;
   if (queryEmbedding.length !== EMBEDDING_DIM) {
     throw new Error(
       `query embedding has ${queryEmbedding.length} dims, expected ${EMBEDDING_DIM}`,
@@ -54,11 +55,7 @@ export async function vectorSearch(
              c.page_start, c.page_end, c.content,
              c.embedding <=> ${q}::vector AS distance
       FROM chunks c
-      WHERE c.user_id = ${userId}
-        AND c.version_id IN (
-          SELECT v.id FROM document_versions v
-          WHERE v.user_id = ${userId} AND v.is_active
-        )
+      WHERE ${searchableChunksFilter(userId, documentIds)}
       ORDER BY c.embedding <=> ${q}::vector
       LIMIT ${candidates}
     )

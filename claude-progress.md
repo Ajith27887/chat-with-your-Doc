@@ -8,7 +8,7 @@ Read this file and `feature_list.json` at the start of each session. Add a new e
 - **Done:** embedding size chosen: `EMBEDDING_DIM = 768` for `gemini-embedding-2`, in `backend/src/embeddings/config.ts`.
 - **Done:** migrations `0000`–`0009` are applied to the docker compose database: pgvector, `users`, `documents`, `document_versions`, `chunks`, the search indexes (4g), and the chat tables `conversations`, `messages`, `message_citations` (4h).
 - **Done:** every pooled connection runs with `hnsw.iterative_scan = relaxed_order` (`src/db/client.ts`).
-- **Done:** the vector half of Step 11: `vectorSearch()` in `backend/src/search/vector-search.ts` (MATERIALIZED CTE with 40 candidates, then a second sort by exact distance down to the top 20). Full-text search, RRF and the refusal threshold are still to do.
+- **Done:** Step 11, retrieval: `searchChunks(userId, question, { documentIds? })` in `backend/src/search/retrieve.ts`. Three lists share one filter (`filter.ts`) and are merged with RRF (`rrf.ts`, k = 60, top 8): vector search (`vector-search.ts`), strict full-text search, and key-terms search (`fts-search.ts`, with terms from `key-terms.ts`). Results carry `similarity`, `ftsMatched` (strict search only, which is evidence) and `keyTermMatched` (ranking only). The response carries `bestSimilarity` and `keyTerms`. `MIN_SIMILARITY` (default 0.6) is in `env.ts`, ready for Step 12. The README "Retrieval" section has the measured scores.
 - **Done:** `npm run migrate` (programmatic migrator) and `npm run verify:db` (one check per condition), both from the repo root (4i).
 - **Done:** Step 5, the auth API, using **Google sign-in only** (the user chose this over email/password + Argon2). `POST /auth/google`, `POST /auth/logout`, `GET /auth/me`, and `requireAuth` from `src/auth/require-auth.ts` for protected routes. Migrations through `0011`.
 - `GOOGLE_CLIENT_ID` is set in `backend/.env`, and the Authorized JavaScript origins include `http://localhost:3000`.
@@ -24,7 +24,12 @@ Read this file and `feature_list.json` at the start of each session. Add a new e
 - **Migrations through `0013`** (`app_instance`, `document_versions.parse_model`). `npm run migrate` also creates the `app_instance` row.
 - **Done:** Step 9, the documents UI: `GET /documents` (each document's active and newest version, with warnings tagged `important` by `src/documents/warnings.ts`) and the list on `/` (`frontend/src/components/documents/`). It has upload, "Upload new version", polling every 3 s only while something is processing, failed versions with their reason, and the summary and warnings. 
 - **Done:** Step 10, delete: `DELETE /documents/:id` → 204. One transaction locks the document, rewrites the assistant messages that cite its chunks to "Source deleted", then deletes the document (the cascade removes versions, chunks and citations). After the commit, the document's folder is removed and an orphan sweep is queued. The list rows have a Delete button with an inline confirm.
-- **Next:** Step 11, the rest of search (full-text, RRF, refusal threshold). Optionally run `ingest:live -- <SEC report.pdf>` on a large real PDF.
+- **Next:** Step 12 (answer or refuse). Combine `bestSimilarity >= env.MIN_SIMILARITY`, a strict `ftsMatched` as a strong yes, the model's "not found" instruction, and a check that citations point at retrieved chunks. Never decide on `rrfScore` or `keyTermMatched`.
+- **Still open, in order:**
+  1. Run Gemini parsing on the SEC report, so it has real table chunks (`ingest:live -- <file> --keep`).
+  2. The SEC live check with the same question types, plus 2–3 off-topic questions, to confirm `MIN_SIMILARITY` (`search:live --user <id> --questions <file.json>`). Update the README table.
+  3. Delete test user `858c9049-6c15-485a-ae82-8f1bd4d7d10c` from the dev database before the final screenshots or demo.
+- **Kept live data:** dev-database user `858c9049-6c15-485a-ae82-8f1bd4d7d10c` holds the ingested Northwind sample, for `search:live`. Delete that user row to remove it (open item 3).
 - `feature_list.json` is `{"features": []}`, so no `passes` flag was flipped. It should be filled in by whoever owns the list.
 - **Uncommitted changes:** see `git status`.
 
@@ -42,6 +47,70 @@ npm run dev:frontend             # http://localhost:3000
 ---
 
 ## Session log
+
+### 2026-12-12 (Step 11 follow-up: key-terms search, MIN_SIMILARITY)
+**Changed** (the user decided: keep the strict search; add a narrow key-terms list for ranking only)
+- **`src/search/key-terms.ts`**: `extractKeyTerms(question)` keeps tokens with a digit (`Q3`, `482`, `14.2(b)`) and capitalized words other than question and instruction words (What, Is, Compare…). It strips surrounding punctuation and possessives, and keeps at most 8 terms. Common lowercase words never count.
+- **`fts-search.ts`**: new `keyTermSearch()`, which ORs `plainto_tsquery('english', term)` over the terms (so `14.2(b)` is still `'14.2' & 'b'`). It uses the same shared filter, ranking and similarity column as `ftsSearch()`, through a shared `textSearch()`. No terms → no query.
+- **`retrieve.ts`**: the key-terms hits are a third RRF list. New result field `keyTermMatched`, and `keyTerms` on the response. `ftsMatched` still comes from the strict search only.
+- **`env.ts` / `.env.example`**: `MIN_SIMILARITY` (0–1, default 0.6). Nothing reads it yet; it's for Step 12.
+- **README**: a new "Retrieval" section with the three lists, which signals count as evidence, and the measured on-topic vs off-topic table behind 0.6.
+- **`search:live`**: prints `keyTerms` and a `key` column, and adds the natural North/Q3 question to the built-in set.
+
+**Checked**
+- `test:retrieval`, 50 checks, ALL PASS. New checks:
+  - `extractKeyTerms` cases (North/Q3, 14.2(b), none for the cake question, SEC/Northwind/2023, brackets and quotes, case de-duplication, the cap of 8).
+  - The natural question finds a seeded North/Q3 table chunk that is outside the vector top 20 and fails the strict search. It comes back with `keyTermMatched` and without `ftsMatched`.
+  - Key-term matches in old, processing or failed versions, or in user B's chunks, never appear, and the `documentIds` filter holds.
+  - The off-topic question has no key terms and no matches.
+- `npm --prefix backend run test`: all 9 suites ALL PASS. The backend typecheck passes.
+- Live (`search:live` on the kept sample): all checks PASS. "What was the North region's revenue in Q3?" → the top hit is the table, `key yes, fts no`. `bestSimilarity` values are unchanged.
+- "Who won the 2022 football world cup?" extracts `2022` as a key term. On a long report, years will match often, which is why `keyTermMatched` is never evidence.
+
+**Open**
+- See "Still open" in Current state: the SEC report parsing, then the SEC live check to confirm `MIN_SIMILARITY`, then deleting the test user before the demo.
+
+### 2026-12-12 (Step 11: retrieval)
+**Changed**
+- **`src/search/filter.ts`** (11a): `searchableChunksFilter(userId, documentIds?)` builds the only "searchable chunks" condition. It requires `c.user_id`, then `version_id IN (versions of that user, is_active AND status = 'ready' [AND document_id = ANY(ids)])`. It keeps the IN-subquery shape the HNSW plan was tuned on. `validateDocumentIds` returns 400 for any non-UUID. The ids are bound as one `uuid[]` literal, because drizzle would expand a JS array into a parameter list.
+- **`vector-search.ts`**: now uses the shared filter, which adds the `status = 'ready'` check and a `documentIds` option. Everything else is unchanged.
+- **`fts-search.ts`** (11d): `tsv @@ websearch_to_tsquery('english', q)` with the shared filter, ordered by `ts_rank_cd DESC, id`, top 20. Each hit also carries its cosine similarity, so a chunk found only by full-text search still has a real similarity.
+- **`rrf.ts`** (11e): a pure `rrfMerge(lists, { k = 60, topN = 8 })`. Ranks start at 1, ids are de-duplicated, and ties are broken by id.
+- **`retrieve.ts`** (11b, 11f): `searchChunks`.
+  - Input: trims the question. Empty or not a string → 400. Questions are capped at 2,000 characters. `documentIds: []` → empty result, with no embedding call.
+  - Search: embeds `formatQueryForEmbedding(q)` through the shared `geminiEmbedder` (Step 8's rate limit and retries; injectable for tests), then runs both searches in parallel and merges them with RRF. If the embedder fails, that's logged and the request gets a 503, so Gemini's 401/403/429 never reaches the client.
+  - Results: the top 8 get their citation fields from a join with the shared filter applied again. `bestSimilarity` comes from the top vector hit, even when RRF pushed that hit out of the top 8.
+- **`test-search.ts`**: its EXPLAIN now uses the shared filter, so the HNSW check tests the real SQL.
+- **Scripts:** `test:retrieval` (isolated; added to `npm test`) and `search:live` (`--user <id> [--questions file.json]`, real embedder).
+
+**Checked**
+- `test:retrieval`, 35 checks, ALL PASS. The fake embedder gives each chunk an exact cosine to the question, so vector ranks are known.
+  - RRF: the scores, de-duplication, deterministic order and the top-8 cut.
+  - Ranking: chunks found by both searches rank above the vector-only #1. A full-text-only chunk is kept with `ftsMatched` and a similarity of about 0.
+  - Exclusions: old versions and processing or failed versions never appear, even at similarity 0.99, and `bestSimilarity` ignores them.
+  - Privacy: user B sees only B's own chunk, even for A's exact text, and gets nothing when passing A's documentIds.
+  - Filter and input: `documentIds` with 1 id, 2 ids, `[]` and a malformed id (400). An empty or whitespace question → 400, and long questions are capped.
+  - Shape: every 11f field is present and correct.
+  - An embedder that fails with a 401 → 503.
+- `npm --prefix backend run test`: all 9 suites ALL PASS (`test:search` still has 20/20 overlap and uses HNSW). The backend typecheck passes.
+- Live (real Gemini): the user chose the **3-page Northwind sample** instead of the SEC report for now. It was ingested with `ingest:live --keep` and searched with `search:live`. For each on-topic question, the **top** result covers the expected page and contains the expected text.
+
+  | Question | Kind | Top hit | ftsMatched | bestSimilarity |
+  | --- | --- | --- | --- | --- |
+  | How is the company expected to perform next quarter? | paraphrase | p2–3 "fourth quarter" | no | 0.720 |
+  | clause 14.2(b) | exact term | p2–3 clause | yes | 0.710 |
+  | North Q3 482 | table figure | p2 table | yes | 0.739 |
+  | What was the North region's revenue in Q3? | natural table question | p2 table | **no** | 0.779 |
+  | What does clause 14.2(b) apply to? | natural exact term | p2–3 clause | yes | 0.701 |
+  | What is the recipe for chocolate cake? | off-topic | none | no | 0.524 |
+  | Who won the 2022 football world cup? | off-topic | none | no | 0.538 |
+
+  - On this sample, on-topic questions score 0.70–0.78 and off-topic ones 0.52–0.54, which suggests a threshold around 0.6. That is a 3-page document, so check it against a larger one first.
+
+**Open**
+- The SEC report live check (11g) has not run yet: no file was available.
+- `websearch_to_tsquery` ANDs every word. "What was the North region's revenue in Q3?" got no full-text match, because the table chunk has no word "revenue". Vector search still found the table. This was kept on purpose, so that `ftsMatched` stays a strong signal. Revisit it (for example, retry with OR when AND finds nothing) if real documents show exact figures being missed.
+- `feature_list.json` is still `{"features": []}`, so no `passes` flag was flipped.
 
 ### 2026-12-12 (Step 10: delete a document)
 **Changed**

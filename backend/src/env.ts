@@ -23,6 +23,11 @@ const schema = z.object({
   // Prepended to every pg-boss queue name. The test launcher sets it so test
   // jobs can never be picked up by a dev worker.
   QUEUE_PREFIX: z.string().regex(/^[a-z0-9-]*$/).default(""),
+  // Step 12's refusal threshold on bestSimilarity (cosine, 0–1). 0.6 is a
+  // starting point between the measured on-topic (0.70–0.78) and off-topic
+  // (0.52–0.54) scores on the 3-page sample (see README, "Retrieval"); confirm
+  // it on a large document, where off-topic scores run higher.
+  MIN_SIMILARITY: z.coerce.number().min(0).max(1).default(0.6),
   // Where uploaded files are stored. Never served as static files.
   UPLOAD_DIR: z.string().min(1).default(defaultUploadDir),
 });

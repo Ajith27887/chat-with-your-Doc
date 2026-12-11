@@ -19,8 +19,10 @@
     "test:chunk": "tsx src/scripts/run-isolated.ts src/scripts/test-chunk.ts",
     "test:process": "tsx src/scripts/run-isolated.ts src/scripts/test-process.ts",
     "test:delete": "tsx src/scripts/run-isolated.ts src/scripts/test-delete.ts",
+    "test:retrieval": "tsx src/scripts/run-isolated.ts src/scripts/test-retrieval.ts",
     "ingest:live": "tsx src/scripts/ingest-live.ts",
-    "test": "npm run -s test:chunk && npm run -s test:auth && npm run -s test:upload && npm run -s test:process && npm run -s test:delete && npm run -s verify:db && npm run -s test:search && npm run -s test:chat-schema"
+    "search:live": "tsx src/scripts/search-live.ts",
+    "test": "npm run -s test:chunk && npm run -s test:auth && npm run -s test:upload && npm run -s test:process && npm run -s test:delete && npm run -s verify:db && npm run -s test:search && npm run -s test:retrieval && npm run -s test:chat-schema"
   },
   "keywords": [],
   "author": "",
