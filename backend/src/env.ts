@@ -1,5 +1,9 @@
 import "dotenv/config";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
+
+// backend/uploads, whether running from src/ (tsx) or dist/.
+const defaultUploadDir = fileURLToPath(new URL("../uploads", import.meta.url));
 
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -12,6 +16,14 @@ const schema = z.object({
   // OAuth client ID from Google Cloud. Optional so scripts and the dev server
   // start without it; POST /auth/google returns 503 until it is set.
   GOOGLE_CLIENT_ID: z.string().optional(),
+  // Google AI Studio key for gemini-embedding-2. Optional so the server starts
+  // without it; processing a document fails with a clear reason until it's set.
+  GEMINI_API_KEY: z.string().optional(),
+  // Prepended to every pg-boss queue name. The test launcher sets it so test
+  // jobs can never be picked up by a dev worker.
+  QUEUE_PREFIX: z.string().regex(/^[a-z0-9-]*$/).default(""),
+  // Where uploaded files are stored. Never served as static files.
+  UPLOAD_DIR: z.string().min(1).default(defaultUploadDir),
 });
 
 const parsed = schema.safeParse(process.env);

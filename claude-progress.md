@@ -13,7 +13,16 @@ Read this file and `feature_list.json` at the start of each session. Add a new e
 - **Done:** Step 5, the auth API, using **Google sign-in only** (the user chose this over email/password + Argon2). `POST /auth/google`, `POST /auth/logout`, `GET /auth/me`, and `requireAuth` from `src/auth/require-auth.ts` for protected routes. Migrations through `0011`.
 - `GOOGLE_CLIENT_ID` is set in `backend/.env`, and the Authorized JavaScript origins include `http://localhost:3000`.
 - **Done:** Step 6, the frontend skeleton: `/login` and `/signup` (Google button), the `(app)` route group guarded by `AuthGuard`, and `src/lib/api.ts` (every call sends `credentials: "include"`). The frontend needs `frontend/.env.local` with `NEXT_PUBLIC_API_URL=http://localhost:4000` (gitignored; created this session).
-- **Next:** the step after the frontend skeleton in the checklist. The next step in the checklist builds on these tables (auth or upload/ingestion).
+- **Done:** Step 7, the upload API: `POST /documents` and `POST /documents/:id/versions` (`src/documents/`), files under `UPLOAD_DIR/{userId}/{documentId}/{versionId}.{ext}`, and a `process-version` pg-boss job queued in the same transaction (`src/jobs/queue.ts`). The backend now runs `startQueue()` at startup, which creates the `pgboss` schema on first run.
+- **Done:** 7e: the duplicate check compares with the newest version that isn't failed (`already_processing` / `unchanged`), and `test:upload` forces database errors with triggers (in its own test database).
+- **Built, partly verified:** Step 8, the processing pipeline (`src/ingest/`, `src/jobs/worker.ts`, `src/jobs/orphan-sweep.ts`). A PDF ends `ready` with chunks and real 768-dim gemini-embedding-2 embeddings. **The Claude path (PDF parsing with tables kept, the summary) is blocked**: the Anthropic account has no credit ("credit balance is too low"), so live PDFs currently go through the text-layer fallback. When credit is added, rerun `npm --prefix backend run ingest:live` and expect `parse_method: llm`.
+- **Done:** the Step 8 follow-ups:
+  - **Storage binding.** The upload folder is tied to its database through the `app_instance` table and `UPLOAD_DIR/.instance`. A mismatch stops the server at startup, makes uploads return 503, and makes the sweep refuse to run.
+  - **Isolated tests.** Every `test:*` script runs in its own database, upload folder and queue prefix, so the tests are safe to run with the dev server up. `npm --prefix backend run test` runs all of them.
+  - **Embeddings.** The embedder runs batches of 20 texts, 5 at a time, with retry and backoff.
+  - **Parsing checks.** Warnings for instruction-like text and for scanned pages; chunks break at page boundaries; `parse_model` records what parsed each version.
+- **Migrations through `0013`** (`app_instance`, `document_versions.parse_model`). `npm run migrate` also creates the `app_instance` row.
+- **Next:** add Anthropic credit, then rerun `ingest:live` on the SEC report (see the latest session) to check `kind = table` chunks, Claude's page numbers and `parse_model`. Then the next checklist step.
 - **Uncommitted changes:** see `git status`.
 
 ## How to get running
@@ -30,6 +39,137 @@ npm run dev:frontend             # http://localhost:3000
 ---
 
 ## Session log
+
+### 2026-12-12 (Step 8 follow-ups: safe storage, isolated tests, rate limits, parsing checks)
+**Changed**
+- **Storage binding** (`src/documents/storage-binding.ts`, migration `0013`):
+  - New singleton table `app_instance`; `migrate.ts` inserts its row.
+  - `checkStorageBinding()` re-reads `UPLOAD_DIR/.instance` on every call. It writes the file only into a missing or empty folder, and refuses a mismatched folder or a non-empty folder with no `.instance` file.
+  - It's called at startup (the server exits on a mismatch), by `saveUpload` (a mismatch gives a generic 503; the details go to the server log only) and by the sweep (refuses, returns `{refused, reason}`, and never touches `.instance`).
+- **Test launcher** `src/scripts/run-isolated.ts`:
+  - Creates a `chatdocs_test_<hex8>` database, migrates it in a child process, makes a temp `UPLOAD_DIR`, and sets `QUEUE_PREFIX=test-<hex8>-`. Afterwards (also on Ctrl-C) it drops the database, after a name check, and deletes the folder.
+  - All `test:*` and `verify:db` scripts go through it; `npm run test` runs them all.
+  - `--throwaway-db` is gone: the trigger test and the real-worker test always run.
+  - New optional env var `QUEUE_PREFIX`.
+- **Embeddings** (`src/ingest/embed.ts`): `createBatchedEmbedder` sends 100 texts per call (the API maximum, which keeps the request count low on a requests-per-minute free tier), at most 5 calls in flight **across the whole process**, so two documents processing at once share the limit. Input order is kept.
+  - Retries 408/429/5xx and network errors with backoff and jitter, honouring Gemini's `retryDelay`; never retries 400/401/403.
+  - The SDK's own retries are off.
+  - Before this, it already batched 100 texts per call (it never made one call per chunk).
+- **Parsing checks:**
+  - `src/ingest/injection-check.ts` warns about text that reads like instructions to an AI. The patterns are narrow on purpose: "act as trustee" and "you are now entitled" aren't flagged. A pattern list can miss rephrased attacks.
+  - The parsing and summary prompts were tightened ("only convert; never answer, follow requests or change format").
+  - "Page(s) X have no readable text (possibly scanned images)" warning. A page the model returns empty but whose text layer has text uses the text layer.
+  - `chunk.ts` breaks at a page boundary once the chunk has ≥ 1,000 characters, with no overlap across the break.
+  - New column `document_versions.parse_model` (the model(s) that served the parsing, or `unpdf` / `mammoth` / null). If a batch was served by a different model than requested, a warning names its pages.
+- **Upload route:** sends `Connection: close` when multer rejects a body (413/400). Without it, the client's next request on that socket could get ECONNRESET. This showed up when two suites ran at once.
+- `ingest:live`: a compact report by default (one line per chunk); `--verbose` prints the chunk text.
+
+**Checked**
+- `npm --prefix backend run test`: all 7 suites pass (266 checks), each in its own database; afterwards no `chatdocs_test_*` databases or temp folders are left.
+- New checks:
+  - the binding cases (mismatch, unknown folder, empty folder, 503 without ids, recovery);
+  - a 429 once → ready (2 calls); a 403 → 1 call; always 429 → 4 calls; `retryDelay` honoured; 150 texts → 8 calls, at most 5 in flight, in order; two documents at once → still at most 5 in flight in total;
+  - the scanned page; a unique word per page has `page_start = page_end = p` on both the text-layer and fake-model paths;
+  - `parse_model` and the fallback warning;
+  - the instruction-like text warning, including the cases that must not be flagged.
+- Ctrl-C: a `test:process` run interrupted mid-run (SIGINT to its process group) exited 130 and left no test database or folder.
+- `test:process` was rerun after the shared-limit change: ALL PASS.
+- With the dev server running, `test:process` and `test:upload` were run together twice: both passed, and the dev server saw none of their jobs.
+- A server started with `UPLOAD_DIR` bound to another instance exits with the mismatch message.
+- **Live:** the SEC FY2023 Agency Financial Report (https://www.sec.gov/files/sec-2023-agency-financial-report.pdf, 5.2 MB, 200 pages).
+  - Result: ready, active, `parse_method text`, `parse_model unpdf`, 218 chunks, all 768-dim from real gemini-embedding-2. That run used batches of 20 (11 multi-text calls, none retried); the default is now 100.
+  - Warnings: the text-layer fallback and "no summary". No false instruction-text warning, no scanned-page warning.
+  - Page spot-check on pages 12, 61, 120 and 187: the phrase's chunk covers the right page. 171 of the 218 chunks are on a single page.
+  - The data was deleted afterwards.
+
+**Open**
+- No Anthropic credit, so Claude's handling is unverified: tables as `kind = table` with their header, Claude's page markers, `parse_model` on the real API, and whether `message.model` names the fallback model. On the text path the report's tables are flattened text (0 table chunks).
+
+### 2026-12-12 (Step 8: processing pipeline, with 8-pre)
+
+- **Dependencies:** added `@google/genai` (approved). **Env:** `GEMINI_API_KEY` (optional in `env.ts`, in `.env.example`). The user set it and `ANTHROPIC_API_KEY` in `backend/.env`.
+- **Migration `0012_huge_shaman`:** `document_versions.mime_type text NOT NULL`, with a check that it's one of the 3 supported types. It's set at upload from the detected bytes (`routes.ts`), and the worker parses by it. `documents.mime_type` still follows the newest upload. NOT NULL with no backfill was safe because the dev and fresh databases had 0 versions. The raw-SQL seeders in `test-search.ts`, `verify-db.ts` and `test-chat-schema.ts` now insert a `mime_type`.
+- **`src/ingest/`:**
+  - **`parse.ts`:**
+    - **PDF:** unpdf gives the page count and each page's text layer (on a copy of the buffer, because pdf.js can detach it). Claude transcribes the pages in batches of 20, with `<<<PAGE n>>>` markers. A page the model doesn't return comes from the text layer, with a warning naming it. If the model is missing, fails or refuses, or the file is over 30 MB in base64, the whole file comes from the text layer (`parse_method text`, with a warning). A PDF with no text at all fails ("possibly a scan"). An error that can't succeed on retry (`ModelUnavailableError`: a 4xx other than 429) stops the remaining batches.
+    - **DOCX:** mammoth HTML, then `html-to-markdown.ts` (no new dependency); tables become pipe tables.
+    - **TXT:** as is.
+  - **`claude.ts`:** `claude-opus-5-5`, effort `low`, with server-side refusal fallbacks on (`server-side-fallback-2026-07-01`, `fallbacks: "default"`). The parser streams, sends the PDF as a cached document block, and is told that `n` means the **physical** page. `splitByPageMarkers` drops markers outside the requested range. On `max_tokens` the last, cut-off page is dropped. The summarizer writes 2–3 sentences from the first 40k characters; if it fails, `summary` is null with a warning and the version still becomes ready. Both prompts treat the document as data, never as instructions.
+  - **`chunk.ts`:** this closes the chunk-size question left open since Step 4.
+    - Text chunks are up to **3,200 characters (~800 tokens)**.
+    - **Overlap:** the next chunk starts with the previous chunk's last paragraph if it's ≤ 400 characters.
+    - A heading starts a new chunk once the current one has ≥ 1,000 characters.
+    - Long paragraphs are split at sentence ends.
+    - Each table is its own `kind = table` chunk. A long table is split into chunks of whole rows, each repeating the header. The schema comment was updated to say so.
+    - `section_title` is the latest heading; `page_start`/`page_end` come from the blocks' pages.
+  - **`embed.ts`:** gemini-embedding-2 in batches of 100, and every vector must have 768 dims. **The SDK merges a plain `string[]` into ONE content for multimodal models**, which would give one embedding per batch. So each text is sent as its own `{ role, parts: [{ text }] }`.
+  - **`process-version.ts`:**
+    - A version that's missing or not `processing` → skipped (a deleted version, or a re-delivered job).
+    - parse → chunk → embed → summary, then one transaction: lock the document `FOR UPDATE`, lock and re-check the version, delete and reinsert its chunks (200 per insert).
+    - **Activation rule:** if a version with a higher `version_number` is already active, this one becomes `ready` and stays inactive. Otherwise, active versions with a *lower* number are deactivated first, then this one is activated.
+    - On an error: `failed`, with a safe reason ("Embedding failed: …", "Parsing failed: …"), and only while the version is still `processing`. Processing errors aren't rethrown, so pg-boss doesn't retry; the user can re-upload.
+- **Jobs:**
+  - `process-version` gets `expireInSeconds` 3600 (the default 15 minutes is too short for a long PDF) and is updated on an existing queue.
+  - The worker runs `localConcurrency: 2`. pg-boss 12's handler receives an **array** of jobs.
+  - **Orphan sweep** (`sweep-orphan-files` queue): `sweepOrphanFiles({ root, minAgeMs = 15 min })` removes files with no `document_versions` row that are older than 15 minutes, then empty folders. The age guard spares uploads that haven't committed yet. `index.ts` starts the workers and queues one sweep at startup; Step 10 should call `enqueueOrphanSweep()`. **Warning:** `UPLOAD_DIR` doesn't change with `DATABASE_URL`. When running anything against another database, also set `UPLOAD_DIR` to another folder, or that database's sweep will delete the dev uploads.
+- **Tests:**
+  - New **`test:chunk`** (34 checks, no database).
+  - New **`test:process`** (45 checks on the dev database; 46 with `--throwaway-db`, which adds the real pg-boss worker end to end). It covers:
+    - TXT, DOCX (table), and PDF through the fake model, model failure, no model, a skipped page, and an invented page 7;
+    - a PDF with no text → failed;
+    - a new version replacing the active one;
+    - **the "older version finishes last" case (v3 ready but inactive, v4 stays active)**;
+    - embedding failures, a summary failure, skips, a permanent model error stopping after 1 batch, and the orphan sweep in a temp folder.
+  - `test:upload` now also checks `mime_type` (62 checks; 86 with `--throwaway-db`).
+  - Run the tests with the dev server stopped, because its worker would race them.
+- **Checked:** all suites pass on the dev database. On a fresh throwaway container (13 migrations), with `UPLOAD_DIR` pointed at a scratch folder, `test:process` and `test:upload` with `--throwaway-db` pass.
+- **Live check, `npm --prefix backend run ingest:live [-- file.pdf] [--keep]`:** the 3-page sample report PDF → `ready`, active, `page_count 3`, 1 chunk with a **768-dim gemini-embedding-2 embedding** (real API). But `parse_method text`, with no summary, because **every Anthropic call returned 400 "credit balance is too low"**. So the request shapes for parsing and the summary (fallbacks beta, cached document block, effort) have never been accepted by the real API. If `ingest:live` still ends as `text` after credit is added, read the logged error line first. The script exits 1 unless a PDF was parsed by the model. It cleans up after itself unless `--keep` is passed.
+- **Open:**
+  - **No reprocess path:** a PDF uploaded while Claude is unavailable becomes a ready text-layer version, and re-uploading the same bytes then returns `"unchanged"` (7e). Avoid uploading real documents until there's credit, or add a "reprocess" action later.
+  - The sample PDF is generated (uncompressed streams, a base-14 font). A real-world PDF (compressed streams, subset fonts) hasn't been run yet: `ingest:live -- path/to/file.pdf`.
+  - A double-click on new-document upload still creates two documents (from 7e).
+
+### 2026-12-12 (7e: follow-ups from the Step 7 review)
+
+- **Duplicate check** (`src/documents/routes.ts`, `POST /documents/:id/versions`): the upload is now compared with the **newest version that isn't failed** (`status <> 'failed' ORDER BY version_number DESC LIMIT 1`, read under the existing `FOR UPDATE` lock), not with the active one. If the sha matches:
+  - that version is processing → **200** `{ …, status: "already_processing" }` with its ids;
+  - that version is ready → **200** `"unchanged"`.
+
+  Nothing is written in either case. 202 still means a version was created. As a result:
+  - a double-click gives one version, because the second request waits on the lock and then sees the first one's row;
+  - re-uploading the file of a **failed** version creates a new version, so a retry works;
+  - going back to the active version's content while a newer version is processing creates a new version, because the newest version is what's compared.
+
+  This resolves the Step 7 open question.
+- **`test:upload`** now has 60 checks on the dev database and 84 with `--throwaway-db`.
+  - **Duplicates:** the same bytes while v1 is processing → `already_processing`, with no row, file or job. After activation → `unchanged`. v2's bytes while v2 is processing → `already_processing`. Two identical uploads at once → exactly one 202 and one `already_processing` with the same versionId, and one new row and one new file. A failed version's bytes → 202. The active version's bytes while a newer version is processing → 202.
+  - **Forced database errors:** these run only with `npm --prefix backend run test:upload -- --throwaway-db`; otherwise they print `SKIP`, so the dev database never gets a trigger. The test creates a `test_upload_fail()` function that raises an exception, then tries two triggers on `document_versions`:
+    - (A) a **deferred constraint trigger** (`AFTER INSERT … DEFERRABLE INITIALLY DEFERRED`), which fires at COMMIT, *after* the file is saved and the job is queued. This is the path Step 7 couldn't test.
+    - (B) a plain `BEFORE INSERT` trigger.
+
+    Each runs against both a new document and a new version. Checked: a 500 with `"Internal server error"`, no new `documents` or `document_versions` rows, no new job, no file left in `uploads/`, and no document folder left behind. Each trigger is dropped in its own `finally`, and the function at the end.
+    - How we know case A failed after the save: its server log shows a bare `error: forced failure`, which comes from `COMMIT`, while case B logs a `DrizzleQueryError` on the insert. `addVersion` runs insert → save → enqueue, and `inTransaction` commits after that.
+    - Only `error.message` is checked. In dev, `errorHandler` also returns `details` with the raw error (for B, the failed insert with its params). Production leaves `details` out.
+- **Checked:** on the dev database, `test:upload` passes all 60 checks (the forced-error checks are skipped). On the throwaway container (port 5434, 12 migrations), `test:upload -- --throwaway-db` passes all 84 checks, and afterwards `pg_trigger` and `pg_proc` have no `test_upload_fail`. typecheck, `test:auth`, `verify:db`, `test:search` and `test:chat-schema` pass. `backend/uploads/` is empty afterwards. The `EACCES` and `forced failure` stack traces in the test output are the server logging the intended failures.
+- **Open:** a double-click on **new document** (`POST /documents`) still creates two documents. Neither the spec nor this step covers it; it could be handled in the frontend (disable the button) or with a per-user check on the same sha. **For Step 8:** when several versions are processing, the last one to finish becomes active even if an older one finishes later. The worker should only activate a version newer than the current active one.
+
+### 2026-12-12 (Step 7: upload API)
+
+- **Dependency:** added `file-type` (approved) to check the real type of an upload from its bytes.
+- **Env:** `UPLOAD_DIR`, optional, defaulting to `backend/uploads` (resolved from `env.ts`'s own path, not the cwd). It's commented out in `.env.example`.
+- **`src/jobs/queue.ts`:** one shared `PgBoss`. `startQueue()` runs `boss.start()` (creates the `pgboss` schema on a fresh database) and creates the `process-version` queue only if `getQueue` finds none, because `createQueue` is a plain insert. `enqueueProcessVersion(job, client)` passes pg-boss's `db: { executeSql }` option with the request's own `PoolClient`, so **the job commits or rolls back together with the version row**. There's no worker yet. `stopQueue()` is for scripts: pg-boss has its own pool and timers, so a script that doesn't stop it never exits.
+- **`src/documents/`:**
+  - `file-kind.ts`: `detectKind(buf)`. `file-type` decides between pdf and docx; any other type it detects (png, a plain zip, xml, rtf…) → null. If it detects nothing, the file counts as TXT only if it decodes as strict UTF-8 with no NUL bytes. The extension and the browser's Content-Type are never read. On purpose, a text file that `file-type` recognises as something else (it starts with `<?xml`, or it's RTF) gets a 415.
+  - `storage.ts`: `versionFilePath` builds the path only from server UUIDs (checked) and a fixed extension. `absoluteUploadPath` refuses anything outside `UPLOAD_DIR`. Folders are created with 0700 and files are written with 0600 and `wx` (never overwrite). `removeUpload` also removes an empty document folder. The database stores the path relative to `UPLOAD_DIR`.
+  - `title.ts`: the original file name, re-decoded from latin1 to UTF-8 (busboy reads header values as latin1), reduced to its basename, with control characters stripped, capped at 255 characters. It's used only as the title.
+  - `routes.ts`: router-level `requireAuth` runs before multer, so an unauthenticated request is rejected before its body is read. multer uses memory storage with `{ fileSize: 25 MB, files: 1 }` and `.single("file")`. Errors: `LIMIT_FILE_SIZE` → 413; other multer errors → 400; no file or an empty one → 400; wrong type → 415. In one transaction on one connection: insert the version (processing, inactive), save the file, queue the job. On any failure: ROLLBACK and delete every file the request saved. For a new version: `SELECT … WHERE id = $1 AND user_id = $me FOR UPDATE` (a missing document, another user's document and a malformed id all → the same 404). If the bytes match the **active** version's sha → 200 `{ …, status: "unchanged" }` with the active version's ids, and nothing is written. Otherwise `max(version_number) + 1`, and `documents.mime_type` becomes the new upload's type (the user chose to allow a type change between versions). Success → 202 `{ documentId, versionId, versionNumber, status: "processing" }`. Nothing serves `uploads/` statically.
+- **Checked:** new **`npm --prefix backend run test:upload`** (`src/scripts/test-upload.ts` plus `src/scripts/fixtures/upload-fixtures.ts`, real HTTP, 49 checks, cleans up its users, jobs and files). It covers every 7d test: 401 without a cookie (both routes); 415 for PNG bytes named `report.pdf` with `application/pdf`, for invalid UTF-8 `.txt` and for a plain zip named `.docx`; 413 for 25 MB + 1 byte; 400 for no file, the wrong field and an empty file; a new document creates both rows and the file (the sha matches on disk, and one job carries `{ versionId, documentId, userId }`); TXT and DOCX are accepted; `../../evil.pdf` → the title `evil.pdf` and a server-built path; v2 is processing while v1 stays active; a DOCX version updates `mime_type`; two uploads at once → max+1 and max+2; user B uploading to A's document → 404 with no row and no file; the same file twice → "unchanged" with no row or file; an uppercase document id → 202 with the file in the same lowercase folder; a non-ASCII name (`Résumé 日本.pdf`) is kept exactly as the title; a read-only document folder → 500 with the version row rolled back and no job queued ("if saving fails, roll back"); at the end, A's version rows and A's files on disk match one to one. **All pass** on the dev database, and on a fresh throwaway container (port 5434: `migrate` applied 12, then `test:upload` passed twice; the second run proves the queue setup is idempotent). `test:auth`, `verify:db`, `test:search`, `test:chat-schema`, `db:check` and typecheck still pass. Against `npm run dev:backend`: `/health` → 200, `POST /documents` without a cookie → 401, `/uploads/x` → 404.
+- **Bug found in review and fixed:** an uppercase document id passed the `/i` UUID check, matched in Postgres, and then made `versionFilePath` throw (→ 500). Without that check, the file would have gone into a second, uppercase folder. The route now lowercases `:id`.
+- **Not tested directly:** a database failure *after* the file is saved (the enqueue or the COMMIT failing). There's no way to inject one without changing code. The catch deletes the saved files, and the final check shows no orphaned files.
+- **Open questions for Step 8:**
+  - (Resolved in 7e.) As the spec says, "unchanged" only compares with the **active** version. Until Step 8 activates versions, every v1 stays `processing`, so re-uploading the same bytes in the real app creates a duplicate v2. It may be worth also comparing with the newest version that's still processing.
+  - The worker reads the file type from `file_path`'s extension (`.pdf`, `.docx` or `.txt`). It shouldn't rely on `documents.mime_type`, which follows the newest upload.
+  - Versions stay `processing` until the worker runs. The test deletes the jobs it queued, so the dev database has none waiting.
 
 ### 2026-12-12 (Step 6: frontend skeleton + auth pages)
 

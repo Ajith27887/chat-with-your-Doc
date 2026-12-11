@@ -24,6 +24,20 @@ import { EMBEDDING_DIM } from "../embeddings/config.js";
 export const embeddingColumn = (name = "embedding") =>
   vector(name, { dimensions: EMBEDDING_DIM });
 
+// One row naming this database. The upload folder stores the same id in its
+// .instance file, so code connected to one database refuses to write or sweep
+// another database's files (src/documents/storage-binding.ts). The row is
+// inserted by the migrate script and on first use.
+export const appInstance = pgTable(
+  "app_instance",
+  {
+    singleton: boolean("singleton").primaryKey().default(true),
+    instanceId: uuid("instance_id").notNull().defaultRandom(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check("app_instance_singleton", sql`${t.singleton}`)],
+);
+
 export const users = pgTable(
   "users",
   {
@@ -91,6 +105,9 @@ export const documentVersions = pgTable(
     // 1, 2, 3… per document; shown in citations.
     versionNumber: integer("version_number").notNull(),
     filePath: text("file_path").notNull(),
+    // The type detected from the file's first bytes at upload (never the
+    // client's file name or Content-Type). The worker parses by this.
+    mimeType: text("mime_type").notNull(),
     contentSha256: text("content_sha256").notNull(),
     status: documentVersionStatus("status").notNull().default("processing"),
     error: text("error"),
@@ -98,6 +115,11 @@ export const documentVersions = pgTable(
     summary: text("summary"),
     pageCount: integer("page_count"),
     parseMethod: parseMethod("parse_method"),
+    // What produced the text: the model(s) that served the transcription
+    // (e.g. "claude-opus-5-5", or two names when a refusal fallback served
+    // some pages), "unpdf" for a PDF's text layer, "mammoth" for DOCX, null
+    // for TXT.
+    parseModel: text("parse_model"),
     embeddingModel: text("embedding_model"),
     // Shown to the user before they rely on the file, e.g. "text looks like
     // instructions to an AI", "pages 4–6 failed to parse".
@@ -122,6 +144,10 @@ export const documentVersions = pgTable(
     index("document_versions_user_id_idx").on(t.userId),
     check("document_versions_version_number_positive", sql`${t.versionNumber} > 0`),
     check("document_versions_active_is_ready", sql`NOT ${t.isActive} OR ${t.status} = 'ready'`),
+    check(
+      "document_versions_mime_type_supported",
+      sql`${t.mimeType} IN ('application/pdf', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'text/plain')`,
+    ),
     check("document_versions_sha256_hex", sql`${t.contentSha256} ~ '^[0-9a-f]{64}$'`),
     check(
       "document_versions_page_count_nonnegative",
@@ -141,8 +167,9 @@ const tsvector = customType<{ data: string }>({
 
 export const chunkKind = pgEnum("chunk_kind", ["text", "table"]);
 
-// A piece of a document version, embedded for retrieval. A table is always one
-// chunk (kind = table) in markdown, never split mid-row. content is untrusted
+// A piece of a document version, embedded for retrieval. A table gets its own
+// chunk (kind = table) in markdown; a long one is split into several, each
+// repeating the header row, and never mid-row. content is untrusted
 // document text: send it to the model only as fenced data, never as
 // instructions.
 export const chunks = pgTable(

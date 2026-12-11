@@ -54,8 +54,8 @@ async function seed(tx: Tx) {
     insertReturningId(
       tx,
       sql`insert into document_versions
-            (document_id, user_id, version_number, file_path, content_sha256, status, is_active)
-          values (${documentId}, ${userId}, ${n}, 'test', ${"a".repeat(64)}, 'ready', ${active})
+            (document_id, user_id, version_number, file_path, mime_type, content_sha256, status, is_active)
+          values (${documentId}, ${userId}, ${n}, 'test', 'text/plain', ${"a".repeat(64)}, 'ready', ${active})
           returning id`,
     );
 

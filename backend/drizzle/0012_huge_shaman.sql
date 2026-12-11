@@ -1,0 +1,2 @@
+ALTER TABLE "document_versions" ADD COLUMN "mime_type" text NOT NULL;--> statement-breakpoint
+ALTER TABLE "document_versions" ADD CONSTRAINT "document_versions_mime_type_supported" CHECK ("document_versions"."mime_type" IN ('application/pdf', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'text/plain'));

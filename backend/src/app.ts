@@ -3,6 +3,7 @@ import cookieParser from "cookie-parser";
 import cors from "cors";
 import type { GoogleVerifier } from "./auth/google.js";
 import { createAuthRouter } from "./auth/routes.js";
+import { createDocumentsRouter } from "./documents/routes.js";
 import { env } from "./env.js";
 import { errorHandler, notFound } from "./errors.js";
 
@@ -19,6 +20,8 @@ export function createApp({ verifyGoogle }: { verifyGoogle?: GoogleVerifier } = 
   });
 
   app.use("/auth", createAuthRouter({ verifyGoogle }));
+  // Uploaded files are never served statically; only through checked routes.
+  app.use("/documents", createDocumentsRouter());
 
   app.use(notFound);
   app.use(errorHandler);

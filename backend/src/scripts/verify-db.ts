@@ -68,8 +68,8 @@ async function seedUser(tx: Tx, name: string) {
   const version = await id(
     tx,
     sql`insert into document_versions
-          (document_id, user_id, version_number, file_path, content_sha256, status, is_active)
-        values (${document}, ${user}, 1, 'test', ${"a".repeat(64)}, 'ready', true)
+          (document_id, user_id, version_number, file_path, mime_type, content_sha256, status, is_active)
+        values (${document}, ${user}, 1, 'test', 'text/plain', ${"a".repeat(64)}, 'ready', true)
         returning id`,
   );
   const textChunk = await id(
@@ -167,8 +167,8 @@ try {
       tx,
       "a second active version of a document is refused",
       sql`insert into document_versions
-            (document_id, user_id, version_number, file_path, content_sha256, status, is_active)
-          values (${a.document}, ${a.user}, 2, 'test', ${"b".repeat(64)}, 'ready', true)`,
+            (document_id, user_id, version_number, file_path, mime_type, content_sha256, status, is_active)
+          values (${a.document}, ${a.user}, 2, 'test', 'text/plain', ${"b".repeat(64)}, 'ready', true)`,
       "document_versions_one_active_per_document",
     );
   });

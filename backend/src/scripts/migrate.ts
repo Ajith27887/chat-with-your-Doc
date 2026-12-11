@@ -26,6 +26,8 @@ try {
   const before = await appliedCount();
   await migrate(db, { migrationsFolder });
   const after = await appliedCount();
+  // Generated migrations can't insert rows; name this database here.
+  await db.execute(sql`insert into app_instance default values on conflict do nothing`);
   console.log(`Migrations applied: ${after - before} new, ${after} total.`);
 } catch (e) {
   console.error("Migration failed:", e);
