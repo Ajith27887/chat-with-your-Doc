@@ -11,7 +11,9 @@
     "db:migrate": "drizzle-kit migrate",
     "db:check": "tsx src/scripts/db-check.ts",
     "test:search": "tsx src/scripts/test-search.ts",
-    "test:chat-schema": "tsx src/scripts/test-chat-schema.ts"
+    "test:chat-schema": "tsx src/scripts/test-chat-schema.ts",
+    "migrate": "tsx src/scripts/migrate.ts",
+    "verify:db": "tsx src/scripts/verify-db.ts"
   },
   "keywords": [],
   "author": "",

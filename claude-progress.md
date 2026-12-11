@@ -9,7 +9,8 @@ Read this file and `feature_list.json` at the start of each session. Add a new e
 - **Done:** migrations `0000`–`0009` are applied to the docker compose database: pgvector, `users`, `documents`, `document_versions`, `chunks`, the search indexes (4g), and the chat tables `conversations`, `messages`, `message_citations` (4h).
 - **Done:** every pooled connection runs with `hnsw.iterative_scan = relaxed_order` (`src/db/client.ts`).
 - **Done:** the vector half of Step 11: `vectorSearch()` in `backend/src/search/vector-search.ts` (MATERIALIZED CTE with 40 candidates, then a second sort by exact distance down to the top 20). Full-text search, RRF and the refusal threshold are still to do.
-- **Next:** the schema is complete through 4h. The next step in the checklist builds on these tables (auth or upload/ingestion).
+- **Done:** `npm run migrate` (programmatic migrator) and `npm run verify:db` (one check per condition), both from the repo root (4i).
+- **Next:** the schema is complete through 4i. The next step in the checklist builds on these tables (auth or upload/ingestion).
 - **Uncommitted changes:** see `git status`.
 
 ## How to get running
@@ -26,6 +27,19 @@ npm run dev:frontend             # http://localhost:3000
 ---
 
 ## Session log
+
+### 2026-12-11 (4i: migrate script + condition tests)
+
+- **`npm run migrate`** (root, or `npm --prefix backend run migrate`): `backend/src/scripts/migrate.ts` runs drizzle-orm's `migrate()` with the shared pool, so it reads `DATABASE_URL` through `env.ts`, and uses the same `drizzle.__drizzle_migrations` table as `db:migrate` (drizzle-kit). It prints new and total counts and exits 1 on any error. I checked that against a stopped database. The migrations folder is resolved from the script's own path. No new SQL: 0000–0009 were already committed.
+- **`npm run verify:db`**: `backend/src/scripts/verify-db.ts`, one check per condition, with each scenario in a rolled-back transaction:
+  - **Private:** `vectorSearch(userB)` returns only B's 2 chunks, even though A's chunks have exactly the query embedding. A chunk with A's user_id on B's version → `chunks_version_fk`.
+  - **Versions:** a second active version → `document_versions_one_active_per_document`.
+  - **Wrong answer:** a citation to a random chunk id → `message_citations_chunk_fk`.
+  - **Tables:** `tsv @@ websearch_to_tsquery('english', '14.2')`, with the user and active-version filter, finds the `kind = table` chunk whose cell is `14.2(b)`.
+  - **Delete:** deleting a document leaves 0 versions, chunks and citations for it, and B's citations are kept. Deleting a user leaves 0 rows with their id in all 7 tables, and B's rows are kept.
+- **For Step 11 (full-text search):** the `english` parser keeps `14.2` and `7.3` as single tokens (`'14.2':3 … 'b':4`), so a clause number finds its cell. `14.2(b)` as a query becomes `'14.2' & 'b'`.
+- **Fresh-database check:** CLAUDE.md forbids `docker compose down -v`, so instead of that I used a throwaway container: `docker run -d --rm --name chatdocs-verify -p 5434:5432 -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=chatdocs pgvector/pgvector:pg17`, then `DATABASE_URL=postgres://postgres:postgres@localhost:5434/chatdocs npm run migrate` ("10 new, 10 total") and `… npm run verify:db` (ALL PASS, exit 0), then `docker stop chatdocs-verify`. This found a bug in the first version of migrate.ts: a `CASE WHEN to_regclass(...)` guard still failed on a fresh database, because Postgres resolves table names at plan time. It's now two queries. pgdata was never touched.
+- On the normal database: `migrate` (0 new), `verify:db`, `test:search`, `test:chat-schema`, `db:check` and typecheck all pass.
 
 ### 2026-12-11 (4h: conversations, messages, message_citations)
 
