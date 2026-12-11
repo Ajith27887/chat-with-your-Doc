@@ -6,8 +6,10 @@ Read this file and `feature_list.json` at the start of each session. Add a new e
 
 - **Done:** the database container and the backend skeleton (see the session log).
 - **Done:** embedding size chosen: `EMBEDDING_DIM = 768` for `gemini-embedding-2`, in `backend/src/embeddings/config.ts`.
-- **Done:** migrations `0000`–`0006` are applied to the docker compose database: pgvector, `users`, `documents`, `document_versions`, `chunks`.
-- **Next:** the schema is complete through 4f. The next step in the checklist builds on these tables (auth or upload/ingestion).
+- **Done:** migrations `0000`–`0007` are applied to the docker compose database: pgvector, `users`, `documents`, `document_versions`, `chunks`, and the search indexes (4g).
+- **Done:** every pooled connection runs with `hnsw.iterative_scan = relaxed_order` (`src/db/client.ts`).
+- **Done:** the vector half of Step 11: `vectorSearch()` in `backend/src/search/vector-search.ts` (MATERIALIZED CTE with 40 candidates, then a second sort by exact distance down to the top 20). Full-text search, RRF and the refusal threshold are still to do.
+- **Next:** the schema is complete through 4g. The next step in the checklist builds on these tables (auth or upload/ingestion).
 - **Uncommitted changes:** see `git status`.
 
 ## How to get running
@@ -24,6 +26,20 @@ npm run dev:frontend             # http://localhost:3000
 ---
 
 ## Session log
+
+### 2026-12-11 (4g-fix: re-sort after relaxed_order)
+
+- New `backend/src/search/vector-search.ts`: `vectorSearch(userId, queryEmbedding, { limit = 20, candidates = 40, executor = db })`. The filtered approximate search (`user_id = $user AND version_id IN (the user's active versions)`, ordered by `embedding <=> $q`, `LIMIT candidates`) runs in a `MATERIALIZED` CTE that also computes `distance`. The outer query sorts again with `ORDER BY distance, id` and keeps the top `limit`. It checks the embedding's length against `EMBEDDING_DIM` and that `1 <= limit <= candidates`. `executor` accepts a Drizzle transaction. Step 11 should call this function rather than write its own KNN query.
+- **Saved test: `npm --prefix backend run test:search`** (`backend/src/scripts/test-search.ts`). It opens 10 pooled connections at once and checks that each one has `hnsw.iterative_scan = relaxed_order`. This is the startup `options` on the pool, not a per-connection `SET`, so it reaches every connection the app uses. It then calls the real `vectorSearch()` twice (default plan and forced HNSW) on seeded data in transactions that are rolled back. It checks: 20 rows; distances strictly increasing; **never user B's chunks and never an old version's**; overlap with a brute-force exact top 20. Exits 1 on any failure. All checks pass. Rerun it in Step 14. When Step 11 adds `searchChunks`, point this test at it, or keep `searchChunks` built on `vectorSearch`.
+- First check, with a scratch script inside a transaction that was rolled back: user A had an active and an inactive version, user B had an active version, and there were 300 random 768-dim chunks. Results: 20 rows, **distances strictly increasing** (the "done when" condition), all from A's active version, and 20/20 overlap with the exact top 20. I ran it twice. In the default plan, the planner picked the btree path with 300 rows. The second run forced HNSW (`enable_sort`/`enable_bitmapscan` off, `hnsw.ef_search = 10`) so the relaxed_order iterative scan was really exercised. Tables are empty afterwards. Typecheck and `db:check` pass.
+
+### 2026-12-11 (4g: indexes for search)
+
+- `chunks` already had the HNSW (`vector_cosine_ops`) and GIN (`tsv`) indexes from 4f. I replaced `chunks_user_id_idx` (user_id) with `chunks_user_id_version_id_idx` btree `(user_id, version_id)`. `user_id` is still the leading column, so user-only lookups are covered too. Generated migration: `0007_superb_hex.sql` (DROP INDEX + CREATE INDEX).
+- `src/db/client.ts`: the pool sets `options: "-c hnsw.iterative_scan=relaxed_order"`, so every connection has it from startup. pgvector here is **1.0.0**, which already defaults to `strict_order` (`ef_search` 40, `max_scan_tuples` 20000); `ef_search` is left at its default. I chose the startup option over `ALTER DATABASE … SET` so the setting lives in code and survives a recreated database. psql sessions don't get it.
+- **For the retrieval step:** with `relaxed_order`, results can come back slightly out of order. Run the KNN in a `MATERIALIZED` CTE (filtered `WHERE user_id = $1 AND version_id IN (the user's active versions)`, `ORDER BY embedding <=> $q LIMIT k`), then `ORDER BY distance` again in the outer query.
+- Checked: `\d chunks` lists `chunks_embedding_hnsw_idx` (hnsw), `chunks_tsv_gin_idx` (gin), and `chunks_user_id_version_id_idx` btree (user_id, version_id), which is the "done when" condition. Through the shared `pool`, `SHOW hnsw.iterative_scan` returns `relaxed_order`. In transactions that were rolled back, EXPLAIN used the new btree for `user_id + version_id`, used the GIN index for `tsv @@ websearch_to_tsquery(...)`, and used the HNSW index for an unfiltered KNN. On the empty table the planner prefers the btree for a user-filtered KNN; that's expected with 0 rows, but recheck the plan once there's real data. `chunks` is still empty. Typecheck, `db:migrate` and `db:check` pass.
+- Note: midway through, the db container exited by itself (status 255, no shutdown line in its logs), and the first `db:migrate` ran against it and didn't apply. I restarted it with `docker compose up -d db` (the data volume is intact) and migrated again.
 
 ### 2026-12-11 (4f: chunks table)
 
