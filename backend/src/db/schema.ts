@@ -171,7 +171,9 @@ export const chunks = pgTable(
     }).onDelete("cascade"),
     // Also serves the FK's cascade lookups (version_id is the leading column).
     unique("chunks_version_id_chunk_index_unique").on(t.versionId, t.chunkIndex),
-    index("chunks_user_id_idx").on(t.userId),
+    // Every search filters by user and active version. user_id leads, so this
+    // also serves user-only lookups.
+    index("chunks_user_id_version_id_idx").on(t.userId, t.versionId),
     index("chunks_embedding_hnsw_idx").using("hnsw", t.embedding.op("vector_cosine_ops")),
     index("chunks_tsv_gin_idx").using("gin", t.tsv),
     check("chunks_chunk_index_nonnegative", sql`${t.chunkIndex} >= 0`),

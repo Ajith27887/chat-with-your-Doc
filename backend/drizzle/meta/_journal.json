@@ -50,6 +50,13 @@
       "when": 1797003556075,
       "tag": "0006_chunks_page_range_not_null",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797007283332,
+      "tag": "0007_superb_hex",
+      "breakpoints": true
     }
   ]
 }
