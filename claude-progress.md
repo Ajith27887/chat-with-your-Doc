@@ -6,9 +6,9 @@ Read this file and `feature_list.json` at the start of each session. Add a new e
 
 - **Done:** the database container and the backend skeleton (see the session log).
 - **Done:** embedding size chosen: `EMBEDDING_DIM = 768` for `gemini-embedding-2`, in `backend/src/embeddings/config.ts`.
-- **Done:** migrations `0000_enable_pgvector` (custom SQL) and `0001_users` are applied to the docker compose database.
-- **Next:** `feature_list.json` is empty, so add features to it before starting new work. The schema (`db-schema`) should build its vector column with `embeddingColumn()` from `src/db/schema.ts`.
-- **Uncommitted changes:** see `git status`. The backend skeleton and the `.env.example` port change aren't committed yet.
+- **Done:** migrations `0000_enable_pgvector` (custom SQL), `0001_users` and `0002_documents` are applied to the docker compose database.
+- **Next:** `document_versions` (one row per upload of a document), then chunks with the vector column built from `embeddingColumn()` in `src/db/schema.ts`. `feature_list.json` is still empty, so the work is tracked by the numbered checklist (4a, 4b…) instead.
+- **Uncommitted changes:** see `git status`.
 
 ## How to get running
 
@@ -24,6 +24,12 @@ npm run dev:frontend             # http://localhost:3000
 ---
 
 ## Session log
+
+### 2026-12-11 (4d: documents table)
+
+- `documents` table in `src/db/schema.ts` (migration `0002_documents.sql`, generated): `id` uuid PK `gen_random_uuid()`, `user_id` uuid not null → `users.id` `ON DELETE CASCADE`, `title` text not null, `mime_type` text not null, `created_at` and `updated_at` timestamptz default now() (`updated_at` also uses Drizzle `$onUpdate`, so only updates made through Drizzle bump it; there's no DB trigger), index `documents_user_id_idx`. There's no soft-delete column, so a delete really removes the row.
+- Checked, in a transaction that was rolled back: deleting a user removed both of their documents and kept the other user's. An unknown `user_id` hit the FK constraint, and a NULL `user_id` hit the not-null constraint. Both tables are empty afterwards. The backend typecheck passes.
+- **Migration bookkeeping fix:** the database already had an identical `0002` row (same hash) from an earlier attempt whose files were thrown away, and its `created_at` was older than the regenerated journal's `when`. Because of that, `drizzle-kit migrate` tried to create the table again and exited 1 **without printing any error**. I set that row's `created_at` in `drizzle.__drizzle_migrations` to the journal's `when` (`1796995939527`), and migrate now exits 0. If `db:migrate` fails silently, run Drizzle's `migrate()` from `drizzle-orm/node-postgres/migrator` directly to see the error.
 
 ### 2026-12-11 (pgvector + users)
 
