@@ -32,7 +32,7 @@ npm run dev:frontend       # next dev on :3000
 docker compose up -d db    # pgvector/pg17 on host port 5433
 ```
 
-Backend (`cd backend`): `npm run typecheck`, `npm run build` (outputs to `dist/`), `npm run db:generate` (Drizzle migration from the schema), `npm run db:migrate`.
+Backend (`cd backend`): `npm run typecheck`, `npm run build` (outputs to `dist/`), `npm run db:generate` (Drizzle migration from the schema), `npm run db:migrate`, `npm run db:check` (runs `select 1` through the shared `db` from `src/db/client.ts`).
 
 Frontend (`cd frontend`): `npm run lint` (ESLint with `eslint-config-next`), `npm run build`.
 
