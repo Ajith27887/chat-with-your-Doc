@@ -10,6 +10,7 @@ import {
   pgEnum,
   pgTable,
   primaryKey,
+  smallint,
   text,
   timestamp,
   unique,
@@ -251,9 +252,16 @@ export const messages = pgTable(
     userId: uuid("user_id").notNull(),
     role: messageRole("role").notNull(),
     content: text("content").notNull(),
+    // Assistant messages only: "answered" (with checked citations) or
+    // "not_found" (a refusal). Null for user messages.
+    status: text("status"),
+    // The model that wrote an assistant reply. Null for user messages and for
+    // refusals made before any model was called.
+    model: text("model"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+    check("messages_status_valid", sql`${t.status} IS NULL OR ${t.status} IN ('answered', 'not_found')`),
     foreignKey({
       name: "messages_conversation_fk",
       columns: [t.conversationId, t.userId],
@@ -279,6 +287,12 @@ export const messageCitations = pgTable(
     messageId: uuid("message_id").notNull(),
     chunkId: uuid("chunk_id").notNull(),
     userId: uuid("user_id").notNull(),
+    // The exact passage the answer relied on, as checked against the chunk
+    // (Step 12, Gate 3). Nullable only so rows written before Step 12 stay valid.
+    quote: text("quote"),
+    // 1-based: the [n] the answer text uses for this citation. Nullable only
+    // so rows written before Step 12 stay valid.
+    position: smallint("position"),
   },
   (t) => [
     primaryKey({ name: "message_citations_pk", columns: [t.messageId, t.chunkId] }),

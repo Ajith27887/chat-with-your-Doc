@@ -7,7 +7,8 @@ import { ModelUnavailableError, type PdfLlmParser, type Summarizer } from "./typ
 export const GENERATION_MODEL = env.GEMINI_MODEL;
 
 let client: GoogleGenAI | null = null;
-function gemini() {
+// The one shared Gemini client (also used by the chat answer model).
+export function gemini() {
   if (!env.GEMINI_API_KEY) throw new ModelUnavailableError("GEMINI_API_KEY is not set");
   // The SDK retries 429s and 5xx a few times itself.
   client ??= new GoogleGenAI({ apiKey: env.GEMINI_API_KEY, httpOptions: { retryOptions: { attempts: 3 } } });
@@ -35,7 +36,7 @@ function permanent(err: unknown): never {
 }
 
 // Finish reasons for which Gemini declined or blocked the output.
-const BLOCKED = new Set<string>([
+export const BLOCKED = new Set<string>([
   FinishReason.SAFETY,
   FinishReason.RECITATION,
   FinishReason.BLOCKLIST,

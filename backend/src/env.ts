@@ -20,6 +20,8 @@ const schema = z.object({
   GEMINI_API_KEY: z.string().optional(),
   // The Gemini model that reads PDFs and writes summaries.
   GEMINI_MODEL: z.string().min(1).default("gemini-3.8-flash"),
+  // The Gemini model that answers chat questions (Step 12). Unset: GEMINI_MODEL.
+  GEMINI_CHAT_MODEL: z.string().min(1).optional(),
   // Prepended to every pg-boss queue name. The test launcher sets it so test
   // jobs can never be picked up by a dev worker.
   QUEUE_PREFIX: z.string().regex(/^[a-z0-9-]*$/).default(""),
