@@ -13,7 +13,8 @@
     "test:search": "tsx src/scripts/test-search.ts",
     "test:chat-schema": "tsx src/scripts/test-chat-schema.ts",
     "migrate": "tsx src/scripts/migrate.ts",
-    "verify:db": "tsx src/scripts/verify-db.ts"
+    "verify:db": "tsx src/scripts/verify-db.ts",
+    "test:auth": "tsx src/scripts/test-auth.ts"
   },
   "keywords": [],
   "author": "",
@@ -21,12 +22,12 @@
   "type": "module",
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",
-    "bcrypt": "^6.0.0",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",
     "drizzle-orm": "^0.45.4",
     "express": "^5.3.0",
+    "google-auth-library": "^11.4.0",
     "jsonwebtoken": "^9.0.3",
     "mammoth": "^1.13.1",
     "multer": "^2.5.0",
@@ -37,7 +38,6 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/bcrypt": "^6.0.0",
     "@types/cookie-parser": "^1.4.10",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",

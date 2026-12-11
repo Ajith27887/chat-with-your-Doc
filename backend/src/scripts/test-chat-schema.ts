@@ -46,8 +46,8 @@ async function seedUser(tx: Tx, name: string) {
   const tag = randomUUID().slice(0, 8);
   const user = await id(
     tx,
-    sql`insert into users (email, password_hash)
-        values (${`${name}-${tag}@test-chat.local`}, 'x') returning id`,
+    sql`insert into users (email, google_sub)
+        values (${`${name}-${tag}@test-chat.local`}, ${`sub-${name}-${tag}`}) returning id`,
   );
   const document = await id(
     tx,

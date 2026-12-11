@@ -9,6 +9,9 @@ const schema = z.object({
   JWT_SECRET: z.string().min(1),
   ANTHROPIC_API_KEY: z.string().optional(),
   OPENAI_API_KEY: z.string().optional(),
+  // OAuth client ID from Google Cloud. Optional so scripts and the dev server
+  // start without it; POST /auth/google returns 503 until it is set.
+  GOOGLE_CLIENT_ID: z.string().optional(),
 });
 
 const parsed = schema.safeParse(process.env);

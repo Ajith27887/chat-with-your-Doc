@@ -10,7 +10,9 @@ Read this file and `feature_list.json` at the start of each session. Add a new e
 - **Done:** every pooled connection runs with `hnsw.iterative_scan = relaxed_order` (`src/db/client.ts`).
 - **Done:** the vector half of Step 11: `vectorSearch()` in `backend/src/search/vector-search.ts` (MATERIALIZED CTE with 40 candidates, then a second sort by exact distance down to the top 20). Full-text search, RRF and the refusal threshold are still to do.
 - **Done:** `npm run migrate` (programmatic migrator) and `npm run verify:db` (one check per condition), both from the repo root (4i).
-- **Next:** the schema is complete through 4i. The next step in the checklist builds on these tables (auth or upload/ingestion).
+- **Done:** Step 5, the auth API, using **Google sign-in only** (the user chose this over email/password + Argon2). `POST /auth/google`, `POST /auth/logout`, `GET /auth/me`, and `requireAuth` from `src/auth/require-auth.ts` for protected routes. Migrations through `0011`.
+- `GOOGLE_CLIENT_ID` is set in `backend/.env`, and the Authorized JavaScript origins include `http://localhost:3000`.
+- **Next:** the step after auth in the checklist. The next step in the checklist builds on these tables (auth or upload/ingestion).
 - **Uncommitted changes:** see `git status`.
 
 ## How to get running
@@ -22,11 +24,26 @@ npm run dev:backend              # http://localhost:4000/health
 npm run dev:frontend             # http://localhost:3000
 ```
 
-`backend/.env` must have `DATABASE_URL` on port 5433, plus a non-empty `JWT_SECRET`. Otherwise the server exits with an env error.
+`backend/.env` must have `DATABASE_URL` on port 5433, plus a non-empty `JWT_SECRET` (and `GOOGLE_CLIENT_ID` for sign-in). Otherwise the server exits with an env error.
 
 ---
 
 ## Session log
+
+### 2026-12-11 (Step 5: auth API, Google sign-in)
+
+- **Change of plan:** the step asked for email/password with Argon2. The user chose **Google sign-in only**, with the ID-token flow: the frontend's Google Identity Services button posts the ID token to the backend. Dependencies: added `google-auth-library`, removed the unused `bcrypt` and `@types/bcrypt` (approved).
+- **Schema:** `users.google_sub text NOT NULL UNIQUE` (Google's stable `sub`) and `password_hash` dropped. That's two generated migrations, `0010_users_google_sub` and `0011_users_drop_password_hash`, split so drizzle-kit wouldn't ask "rename or create?". The seeders in `test-search.ts`, `test-chat-schema.ts` and `verify-db.ts` now insert a unique `google_sub`.
+- **`src/auth/`:**
+  - `google.ts`: `verifyGoogleIdToken` checks the signature, `aud` = `GOOGLE_CLIENT_ID`, `iss` and `exp`, and requires `email_verified`. A bad token → 401; no client ID → 503.
+  - `session.ts`: HS256 JWT with `sub` = user id, 7 days, `algorithms` pinned on verify. Cookie `session`: httpOnly, SameSite=Lax, Secure in production, path `/`.
+  - `require-auth.ts`: `requireAuth` verifies the cookie *and* that the user still exists, then sets `req.user` (`{ id, email }`; the type is extended globally).
+  - `routes.ts`: `POST /auth/google` `{ credential }` upserts on `google_sub` (a later sign-in picks up a changed email; an email taken by another account → 409), sets the cookie and returns `{ user }`. `POST /auth/logout` returns 204 and clears the cookie. `GET /auth/me` returns `{ user }`.
+  - `createApp({ verifyGoogle })` takes an injectable verifier, for tests.
+- **Env:** `GOOGLE_CLIENT_ID` is optional in `env.ts`, and an empty value counts as unset. It's in `.env.example`.
+- **Checked:** new **`npm --prefix backend run test:auth`** (`src/scripts/test-auth.ts`, real HTTP on a free port, a fake verifier, cleans up its user). `/auth/me` → 401 with no cookie, a garbage token, a token signed with another secret, an expired token, and a valid token for a deleted user. It → 200 with the cookie from sign-in (the "done when" condition). Sign-in without a credential → 400 and with a rejected one → 401. Set-Cookie has HttpOnly and SameSite=Lax. The email is stored lowercase; re-sign-in keeps the id and updates the email. Logout → 204 and clears the cookie. The real verifier → 503 without a client ID and 401 on a malformed token with one (run with a dummy `GOOGLE_CLIENT_ID`). A curl round trip against `npm run dev:backend` gave me → 401, google → 503 (no client ID in `.env`), logout → 204. `verify:db`, `test:search`, `test:chat-schema`, `db:check` and typecheck pass. On a fresh throwaway container (port 5434), migrate applied 12 and `verify:db` and `test:auth` passed.
+- **Real Google sign-in verified** (after the user set `GOOGLE_CLIENT_ID` and added the origin). It used a temporary scratch page on `localhost:3000` with the Google Identity Services button, which posted the ID token to the running backend with `credentials: "include"`. Results: me → 401 before; `/auth/google` → 200 with the user; me → 200 after; `document.cookie` didn't contain `session` (httpOnly works; only Google's own `g_state`); logout → 204; me → 401 again. This left one real user row in the dev database. The page was deleted; the real frontend button is a later UI step (it will need `NEXT_PUBLIC_GOOGLE_CLIENT_ID`).
+- **Open:** no rate limiting on `/auth/google`, and no CSRF token (SameSite=Lax plus JSON bodies for now).
 
 ### 2026-12-11 (4i: migrate script + condition tests)
 

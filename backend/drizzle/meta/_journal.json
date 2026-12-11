@@ -71,6 +71,20 @@
       "when": 1797011277195,
       "tag": "0009_chat_tables",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797012486195,
+      "tag": "0010_users_google_sub",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797012489961,
+      "tag": "0011_users_drop_password_hash",
+      "breakpoints": true
     }
   ]
 }

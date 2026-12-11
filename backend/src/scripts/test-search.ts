@@ -41,8 +41,8 @@ async function seed(tx: Tx) {
   const user = (name: string) =>
     insertReturningId(
       tx,
-      sql`insert into users (email, password_hash)
-          values (${`${name}-${tag}@test-search.local`}, 'x') returning id`,
+      sql`insert into users (email, google_sub)
+          values (${`${name}-${tag}@test-search.local`}, ${`sub-${name}-${tag}`}) returning id`,
     );
   const document = (userId: string) =>
     insertReturningId(

@@ -31,7 +31,9 @@ export const users = pgTable(
     // Lowercase the email before inserting; the check rejects anything else,
     // so the unique constraint is effectively case-insensitive.
     email: text("email").notNull().unique(),
-    passwordHash: text("password_hash").notNull(),
+    // Google's stable account id (the ID token's `sub`). Sign-in is Google only,
+    // so there's no password column. Look users up by this, not by email.
+    googleSub: text("google_sub").notNull().unique(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [check("users_email_lowercase", sql`${t.email} = lower(${t.email})`)],
