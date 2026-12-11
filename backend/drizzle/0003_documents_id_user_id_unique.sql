@@ -1,0 +1,1 @@
+ALTER TABLE "documents" ADD CONSTRAINT "documents_id_user_id_unique" UNIQUE("id","user_id");

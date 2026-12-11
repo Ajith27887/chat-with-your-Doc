@@ -6,8 +6,8 @@ Read this file and `feature_list.json` at the start of each session. Add a new e
 
 - **Done:** the database container and the backend skeleton (see the session log).
 - **Done:** embedding size chosen: `EMBEDDING_DIM = 768` for `gemini-embedding-2`, in `backend/src/embeddings/config.ts`.
-- **Done:** migrations `0000_enable_pgvector` (custom SQL), `0001_users` and `0002_documents` are applied to the docker compose database.
-- **Next:** `document_versions` (one row per upload of a document), then chunks with the vector column built from `embeddingColumn()` in `src/db/schema.ts`. `feature_list.json` is still empty, so the work is tracked by the numbered checklist (4a, 4b…) instead.
+- **Done:** migrations `0000_enable_pgvector` (custom SQL), `0001_users`, `0002_documents`, `0003_documents_id_user_id_unique` and `0004_document_versions` are applied to the docker compose database.
+- **Next:** 4f (chunks): reference `document_versions` with a composite FK on `(version_id, user_id)`, and build the vector column with `embeddingColumn()` from `src/db/schema.ts`. `feature_list.json` is still empty, so the work is tracked by the numbered checklist (4a, 4b…) instead.
 - **Uncommitted changes:** see `git status`.
 
 ## How to get running
@@ -24,6 +24,16 @@ npm run dev:frontend             # http://localhost:3000
 ---
 
 ## Session log
+
+### 2026-12-11 (4e: document_versions table)
+
+- `document_versions` in `src/db/schema.ts`. Columns: `id`, `document_id`, `user_id`, `version_number` (int > 0), `file_path`, `content_sha256` (check: 64 lowercase hex characters), `status` (enum `document_version_status`: processing/ready/failed, default processing), `error`, `is_active` (default false), `summary`, `page_count` (≥ 0), `parse_method` (enum: llm/text, nullable until parsed), `embedding_model`, `warnings` (jsonb typed `string[]`, default `[]`, check: is an array), `created_at`.
+- Constraints: unique `(document_id, version_number)`; unique `(id, user_id)` for 4f's FK; the partial unique index `document_versions_one_active_per_document` on `document_id WHERE is_active`; the check `document_versions_active_is_ready` (`NOT is_active OR status = 'ready'`), so the database itself refuses to activate a version that isn't ready.
+- `user_id` can't drift from the document's owner: the FK is composite, `(document_id, user_id) → documents(id, user_id) ON DELETE CASCADE`. That needed a new unique `(id, user_id)` on `documents`.
+- **Two migrations:** in one generated migration, drizzle-kit put the `documents` unique constraint *after* the FK that depends on it, which would fail. So the constraint has its own migration, `0003_documents_id_user_id_unique`, ahead of `0004_document_versions`.
+- **Switching the active version (for the upload worker):** in one transaction, first `UPDATE … SET is_active = false WHERE document_id = $1 AND is_active`, then `SET status = 'ready', is_active = true` on the new version. The partial unique index can't be deferred, so it must happen in that order. A version that fails never touches the active flag.
+- Checked, in a transaction that was rolled back: a second active version → unique violation (the "Done when" condition); active while processing → check violation; duplicate version_number → unique violation; `user_id` of another user → FK violation; a failed v2 left v1 active; v3 went from processing to ready and became active through the two-step switch, and v1 was deactivated; a bad sha and non-array warnings → check violations; deleting the document cascaded to its versions. All tables are empty afterwards. Typecheck and `db:migrate` pass.
+- **Open questions:** `warnings` is a plain `string[]`. If the UI needs structure later (e.g. a page range, a severity), it should become objects. There's no `updated_at` on versions; the spec doesn't list one.
 
 ### 2026-12-11 (4d: documents table)
 
