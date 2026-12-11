@@ -116,7 +116,7 @@ export const documentVersions = pgTable(
     pageCount: integer("page_count"),
     parseMethod: parseMethod("parse_method"),
     // What produced the text: the model(s) that served the transcription
-    // (e.g. "claude-opus-5-5", or two names when a refusal fallback served
+    // (e.g. "gemini-3.8-flash"; older rows may name two models when a refusal fallback served
     // some pages), "unpdf" for a PDF's text layer, "mammoth" for DOCX, null
     // for TXT.
     parseModel: text("parse_model"),

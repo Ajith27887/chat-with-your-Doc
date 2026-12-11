@@ -12,7 +12,7 @@ Early scaffold of a "chat with your documents" app. The backend is currently onl
 - **Uploads and parsing:** `multer` for uploads (`uploads/` is gitignored), `unpdf` for PDF and `mammoth` for DOCX.
 - **Storage:** Postgres with pgvector through `drizzle-orm` and `pg`. The Drizzle schema is expected at `backend/src/db/schema.ts`, with migrations written to `backend/drizzle/`.
 - **Background jobs:** `pg-boss`, a job queue that runs on the same Postgres, presumably for ingestion and embedding.
-- **LLM:** `@anthropic-ai/sdk` for chat and `openai`, presumably for embeddings. Input validation uses `zod` v4.
+- **LLM:** Gemini through `@google/genai`, on one key (`GEMINI_API_KEY`), for PDF reading, summaries and embeddings (`gemini-embedding-2`). `GEMINI_MODEL` picks the generation model. Input validation uses `zod` v4.
 
 ## Layout
 

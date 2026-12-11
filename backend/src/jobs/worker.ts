@@ -1,5 +1,5 @@
 import { EMBEDDING_MODEL } from "../embeddings/config.js";
-import { claudePdfParser, claudeSummarizer } from "../ingest/claude.js";
+import { geminiPdfParser, geminiSummarizer } from "../ingest/gemini.js";
 import { geminiEmbedder } from "../ingest/embed.js";
 import { processVersion } from "../ingest/process-version.js";
 import type { ProcessDeps } from "../ingest/types.js";
@@ -7,9 +7,9 @@ import { sweepOrphanFiles } from "./orphan-sweep.js";
 import { boss, PROCESS_VERSION_QUEUE, type ProcessVersionJob, startQueue, SWEEP_ORPHANS_QUEUE } from "./queue.js";
 
 export const realProcessDeps: ProcessDeps = {
-  pdfLlmParser: claudePdfParser,
+  pdfLlmParser: geminiPdfParser,
   embedder: geminiEmbedder,
-  summarizer: claudeSummarizer,
+  summarizer: geminiSummarizer,
   embeddingModel: EMBEDDING_MODEL,
 };
 

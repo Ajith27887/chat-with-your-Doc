@@ -44,6 +44,13 @@ export async function saveUpload(relative: string, buf: Uint8Array) {
   await writeFile(abs, buf, { flag: "wx", mode: 0o600 });
 }
 
+// Removes a document's whole folder (every version's file). Refuses if the
+// upload folder belongs to another database.
+export async function removeDocumentFiles(userId: string, documentId: string) {
+  await checkStorageBinding(root);
+  await rm(documentDir(userId, documentId), { recursive: true, force: true });
+}
+
 // Removes a saved file, and its document folder if that's now empty.
 export async function removeUpload(relative: string) {
   const abs = absoluteUploadPath(relative);

@@ -441,6 +441,88 @@ try {
     }
   }
 
+  console.log("GET /documents");
+  {
+    type Listed = {
+      id: string;
+      updatedAt: string;
+      active: null | { versionNumber: number; summary: string | null; warnings: { text: string; important: boolean }[] };
+      latest: { versionNumber: number; status: string; error: string | null; warnings: { text: string; important: boolean }[] };
+    };
+    const list = async (cookie?: string) => {
+      const res = await fetch(`${base}/documents`, { headers: cookie ? { cookie } : {} });
+      const body = (await res.json().catch(() => null)) as { documents?: Listed[] } | null;
+      return { status: res.status, docs: body?.documents ?? [] };
+    };
+    const anon = await list();
+    check("GET /documents without a cookie → 401", anon.status === 401, String(anon.status));
+
+    // A fresh user, so the list holds only what this section creates.
+    const l = await createUser("list");
+    const empty = await list(l.cookie);
+    check("a user with no documents → 200 and []", empty.status === 200 && empty.docs.length === 0, String(empty.status));
+
+    const first = await upload("/documents", { cookie: l.cookie, file: pdfBytes(`list one ${tag}`) });
+    let got = await list(l.cookie);
+    const one = got.docs.find((d) => d.id === first.body?.documentId);
+    check(
+      "after an upload: latest v1 processing, no active version",
+      got.docs.length === 1 && one?.latest.status === "processing" && one.latest.versionNumber === 1 && one.active === null,
+      JSON.stringify(one),
+    );
+
+    // v1 becomes ready and active, with an important and an ordinary warning.
+    await activate(first.body!.documentId, first.body!.versionId);
+    await db
+      .update(documentVersions)
+      .set({
+        summary: "A short summary.",
+        warnings: [
+          'Page 2 contains text that reads like instructions to an AI ("ignore all previous instructions"). It is stored and used only as document text.',
+          "Page 3 has no readable text (possibly scanned images) and can't be searched.",
+          "No summary: no model is configured.",
+        ],
+      })
+      .where(eq(documentVersions.id, first.body!.versionId));
+    const second = await upload(`/documents/${first.body!.documentId}/versions`, {
+      cookie: l.cookie,
+      file: pdfBytes(`list two ${tag}`),
+    });
+    got = await list(l.cookie);
+    let d = got.docs[0];
+    check(
+      "v2 processing: active is v1, latest is v2",
+      d?.active?.versionNumber === 1 && d.latest.versionNumber === 2 && d.latest.status === "processing",
+      JSON.stringify(d),
+    );
+    check("…the active version's summary is listed", d?.active?.summary === "A short summary.");
+    check(
+      "…instruction-like text and no-readable-text warnings are important, the other isn't",
+      JSON.stringify(d?.active?.warnings.map((w) => w.important)) === "[true,true,false]",
+      JSON.stringify(d?.active?.warnings),
+    );
+
+    await db
+      .update(documentVersions)
+      .set({ status: "failed", error: "Parsing failed: test" })
+      .where(eq(documentVersions.id, second.body!.versionId));
+    got = await list(l.cookie);
+    d = got.docs[0];
+    check(
+      "v2 failed: latest shows the error, v1 is still active",
+      d?.latest.status === "failed" && d.latest.error === "Parsing failed: test" && d.active?.versionNumber === 1,
+      JSON.stringify(d),
+    );
+
+    const newer = await upload("/documents", { cookie: l.cookie, file: pdfBytes(`list three ${tag}`) });
+    got = await list(l.cookie);
+    check("newest activity first", got.docs[0]?.id === newer.body?.documentId && got.docs.length === 2);
+
+    const asA = await list(a.cookie);
+    check("A's list has none of the other user's documents", !asA.docs.some((x) => x.id === first.body?.documentId || x.id === newer.body?.documentId));
+    check("A's list holds A's documents", asA.docs.length > 0 && asA.docs.some((x) => x.id === c.documentId));
+  }
+
   console.log("Files and rows line up");
   const allVersions = await db.select().from(documentVersions).where(eq(documentVersions.userId, a.id));
   const files = await listFiles(aDir);

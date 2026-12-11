@@ -2,7 +2,7 @@
 // `npm run test:chunk`. Covers chunkPages (page ranges, tables, sections,
 // sizes, overlap), splitByPageMarkers and htmlToMarkdown. Exits 1 on failure.
 import { CHUNK_OVERLAP_MAX_CHARS, CHUNK_TARGET_CHARS, chunkPages } from "../ingest/chunk.js";
-import { splitByPageMarkers } from "../ingest/claude.js";
+import { splitByPageMarkers } from "../ingest/gemini.js";
 import { htmlToMarkdown } from "../ingest/html-to-markdown.js";
 import { instructionLikeTextWarning } from "../ingest/injection-check.js";
 

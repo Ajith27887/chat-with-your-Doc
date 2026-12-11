@@ -1,20 +1,23 @@
 import { randomUUID } from "node:crypto";
 import { Router, type Request, type RequestHandler } from "express";
-import { and, desc, eq, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import multer from "multer";
 import type { PoolClient } from "pg";
 import { requireAuth } from "../auth/require-auth.js";
-import { pool } from "../db/client.js";
+import { db, pool } from "../db/client.js";
 import { documents, documentVersions } from "../db/schema.js";
 import { HttpError } from "../errors.js";
-import { enqueueProcessVersion } from "../jobs/queue.js";
+import { enqueueOrphanSweep, enqueueProcessVersion } from "../jobs/queue.js";
 import { detectKind, type FileKind } from "./file-kind.js";
-import { removeUpload, saveUpload, sha256Hex, versionFilePath } from "./storage.js";
-import { StorageMismatchError } from "./storage-binding.js";
+import { removeDocumentFiles, removeUpload, saveUpload, sha256Hex, versionFilePath } from "./storage.js";
+import { checkStorageBinding, StorageMismatchError } from "./storage-binding.js";
 import { titleFromFileName } from "./title.js";
+import { classifyWarnings } from "./warnings.js";
 
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+// What a cited assistant message becomes when its source is deleted.
+export const SOURCE_DELETED = "Source deleted";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Files are held in memory (at most 25 MB) so the type can be checked and the
@@ -130,6 +133,78 @@ export function createDocumentsRouter() {
   // Before multer, so nobody can upload without signing in.
   router.use(requireAuth);
 
+  // The caller's documents, each with its active version (the one that
+  // answers questions; null until a version is ready) and its newest version
+  // (whose status the list shows). Newest activity first.
+  router.get("/", async (req, res) => {
+    const userId = req.user!.id;
+    const docs = await db
+      .select({ id: documents.id, title: documents.title, mimeType: documents.mimeType, updatedAt: documents.updatedAt })
+      .from(documents)
+      .where(eq(documents.userId, userId));
+    const versions = docs.length
+      ? await db
+          .select({
+            id: documentVersions.id,
+            documentId: documentVersions.documentId,
+            versionNumber: documentVersions.versionNumber,
+            status: documentVersions.status,
+            error: documentVersions.error,
+            isActive: documentVersions.isActive,
+            summary: documentVersions.summary,
+            pageCount: documentVersions.pageCount,
+            parseMethod: documentVersions.parseMethod,
+            warnings: documentVersions.warnings,
+            createdAt: documentVersions.createdAt,
+          })
+          .from(documentVersions)
+          .where(
+            and(
+              eq(documentVersions.userId, userId),
+              inArray(
+                documentVersions.documentId,
+                docs.map((d) => d.id),
+              ),
+            ),
+          )
+          .orderBy(asc(documentVersions.versionNumber))
+      : [];
+
+    const list = docs.flatMap((doc) => {
+      const own = versions.filter((v) => v.documentId === doc.id);
+      const latest = own.at(-1);
+      if (!latest) return []; // can't happen: a document is created with v1
+      const active = own.find((v) => v.isActive) ?? null;
+      return [
+        {
+          id: doc.id,
+          title: doc.title,
+          mimeType: doc.mimeType,
+          updatedAt: latest.createdAt > doc.updatedAt ? latest.createdAt : doc.updatedAt,
+          active: active && {
+            versionId: active.id,
+            versionNumber: active.versionNumber,
+            summary: active.summary,
+            warnings: classifyWarnings(active.warnings),
+            pageCount: active.pageCount,
+            parseMethod: active.parseMethod,
+            createdAt: active.createdAt,
+          },
+          latest: {
+            versionId: latest.id,
+            versionNumber: latest.versionNumber,
+            status: latest.status,
+            error: latest.error,
+            warnings: classifyWarnings(latest.warnings),
+            createdAt: latest.createdAt,
+          },
+        },
+      ];
+    });
+    list.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
+    res.json({ documents: list });
+  });
+
   // New document: the documents row plus version 1.
   router.post("/", receiveFile, async (req, res) => {
     const userId = req.user!.id;
@@ -204,6 +279,59 @@ export function createDocumentsRouter() {
     });
 
     res.status(result.status === "processing" ? 202 : 200).json(result);
+  });
+
+  // Deletes one of the caller's documents: every version, chunk and citation
+  // (the FKs cascade), then its folder of files.
+  router.delete("/:id", async (req, res) => {
+    const userId = req.user!.id;
+    const documentId = String(req.params.id).toLowerCase();
+    // Same 404 for a malformed id, a missing document and someone else's.
+    if (!UUID.test(documentId)) throw new HttpError(404, "Document not found");
+    // Never delete files from another database's upload folder.
+    try {
+      await checkStorageBinding();
+    } catch (err) {
+      if (err instanceof StorageMismatchError) {
+        console.error(err.message);
+        throw new HttpError(503, "Upload storage is misconfigured");
+      }
+      throw err;
+    }
+
+    await inTransaction(async (tx) => {
+      // The lock orders this against a concurrent new-version upload and the
+      // worker's final transaction (which re-checks its version after it).
+      const [doc] = await tx
+        .select({ id: documents.id })
+        .from(documents)
+        .where(and(eq(documents.id, documentId), eq(documents.userId, userId)))
+        .for("update");
+      if (!doc) throw new HttpError(404, "Document not found");
+
+      // Before the delete: the cascade removes the citation rows, after which
+      // nothing records which answers relied on this document.
+      await tx.execute(sql`
+        UPDATE messages SET content = ${SOURCE_DELETED}
+        WHERE user_id = ${userId} AND role = 'assistant' AND id IN (
+          SELECT mc.message_id FROM message_citations mc
+          JOIN chunks c ON c.id = mc.chunk_id
+          JOIN document_versions v ON v.id = c.version_id
+          WHERE v.document_id = ${documentId}
+        )`);
+
+      await tx.delete(documents).where(and(eq(documents.id, documentId), eq(documents.userId, userId)));
+    });
+
+    // The rows are gone, so the delete has happened even if removing the files
+    // fails; the orphan sweep removes anything left behind.
+    await removeDocumentFiles(userId, documentId).catch((err) => {
+      console.error(`delete ${documentId}: removing files failed: ${err instanceof Error ? err.message : err}`);
+    });
+    enqueueOrphanSweep().catch((err) => {
+      console.error(`delete ${documentId}: queueing the orphan sweep failed: ${err instanceof Error ? err.message : err}`);
+    });
+    res.status(204).end();
   });
 
   return router;

@@ -11,14 +11,15 @@ const schema = z.object({
   FRONTEND_URL: z.url().default("http://localhost:3000"),
   DATABASE_URL: z.string().min(1),
   JWT_SECRET: z.string().min(1),
-  ANTHROPIC_API_KEY: z.string().optional(),
-  OPENAI_API_KEY: z.string().optional(),
   // OAuth client ID from Google Cloud. Optional so scripts and the dev server
   // start without it; POST /auth/google returns 503 until it is set.
   GOOGLE_CLIENT_ID: z.string().optional(),
-  // Google AI Studio key for gemini-embedding-2. Optional so the server starts
-  // without it; processing a document fails with a clear reason until it's set.
+  // Google AI Studio key: the one AI key, for reading PDFs, summaries and
+  // embeddings. Optional so the server starts without it; processing a
+  // document fails with a clear reason until it's set.
   GEMINI_API_KEY: z.string().optional(),
+  // The Gemini model that reads PDFs and writes summaries.
+  GEMINI_MODEL: z.string().min(1).default("gemini-3.8-flash"),
   // Prepended to every pg-boss queue name. The test launcher sets it so test
   // jobs can never be picked up by a dev worker.
   QUEUE_PREFIX: z.string().regex(/^[a-z0-9-]*$/).default(""),

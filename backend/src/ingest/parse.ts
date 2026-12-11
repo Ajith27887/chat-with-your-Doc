@@ -4,7 +4,8 @@ import { htmlToMarkdown } from "./html-to-markdown.js";
 import { ModelUnavailableError, type ParseResult, type PdfLlmParser } from "./types.js";
 
 export const PDF_BATCH_PAGES = 20;
-// The base64 PDF must fit in one request (32 MB) with room for the prompt.
+// The base64 PDF is sent inline in one request. Larger files use the text
+// layer; if Gemini rejects a request as too large, the text layer is used too.
 const MAX_LLM_BASE64_BYTES = 30 * 1024 * 1024;
 
 export const MIME = {
@@ -115,6 +116,7 @@ async function parsePdf(buf: Buffer, llm: PdfLlmParser | null): Promise<ParseRes
     throw new Error("The PDF has no extractable text (it may be a scan)");
   }
   if (empty.length) {
+    // src/documents/warnings.ts flags "no readable text" as important; keep the wording in step.
     warnings.push(`${empty.length === 1 ? "Page" : "Pages"} ${ranges(empty)} ${empty.length === 1 ? "has" : "have"} no readable text (possibly scanned images) and can't be searched.`);
   }
   const parseModel = llmUsed && models.size ? [...models].join(", ") : "unpdf";

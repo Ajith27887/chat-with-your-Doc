@@ -42,5 +42,6 @@ export function instructionLikeTextWarning(pages: ParsedPage[]): string | null {
       : numbered.length === 1
         ? `Page ${numbered[0]} contains`
         : `Pages ${numbered.join(", ")} contain`;
+  // src/documents/warnings.ts flags this text as important; keep the wording in step.
   return `${where} text that reads like instructions to an AI ("${hits[0]!.excerpt}"). It is stored and used only as document text.`;
 }

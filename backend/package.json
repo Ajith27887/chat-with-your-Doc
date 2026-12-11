@@ -18,15 +18,15 @@
     "test:upload": "tsx src/scripts/run-isolated.ts src/scripts/test-upload.ts",
     "test:chunk": "tsx src/scripts/run-isolated.ts src/scripts/test-chunk.ts",
     "test:process": "tsx src/scripts/run-isolated.ts src/scripts/test-process.ts",
+    "test:delete": "tsx src/scripts/run-isolated.ts src/scripts/test-delete.ts",
     "ingest:live": "tsx src/scripts/ingest-live.ts",
-    "test": "npm run -s test:chunk && npm run -s test:auth && npm run -s test:upload && npm run -s test:process && npm run -s verify:db && npm run -s test:search && npm run -s test:chat-schema"
+    "test": "npm run -s test:chunk && npm run -s test:auth && npm run -s test:upload && npm run -s test:process && npm run -s test:delete && npm run -s verify:db && npm run -s test:search && npm run -s test:chat-schema"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "module",
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.20.0",
     "@google/genai": "^3.9.0",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
@@ -38,7 +38,6 @@
     "jsonwebtoken": "^9.0.3",
     "mammoth": "^1.13.1",
     "multer": "^2.5.0",
-    "openai": "^7.72.0",
     "pg": "^8.23.1",
     "pg-boss": "^12.41.0",
     "unpdf": "^3.0.0",

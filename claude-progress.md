@@ -15,14 +15,17 @@ Read this file and `feature_list.json` at the start of each session. Add a new e
 - **Done:** Step 6, the frontend skeleton: `/login` and `/signup` (Google button), the `(app)` route group guarded by `AuthGuard`, and `src/lib/api.ts` (every call sends `credentials: "include"`). The frontend needs `frontend/.env.local` with `NEXT_PUBLIC_API_URL=http://localhost:4000` (gitignored; created this session).
 - **Done:** Step 7, the upload API: `POST /documents` and `POST /documents/:id/versions` (`src/documents/`), files under `UPLOAD_DIR/{userId}/{documentId}/{versionId}.{ext}`, and a `process-version` pg-boss job queued in the same transaction (`src/jobs/queue.ts`). The backend now runs `startQueue()` at startup, which creates the `pgboss` schema on first run.
 - **Done:** 7e: the duplicate check compares with the newest version that isn't failed (`already_processing` / `unchanged`), and `test:upload` forces database errors with triggers (in its own test database).
-- **Built, partly verified:** Step 8, the processing pipeline (`src/ingest/`, `src/jobs/worker.ts`, `src/jobs/orphan-sweep.ts`). A PDF ends `ready` with chunks and real 768-dim gemini-embedding-2 embeddings. **The Claude path (PDF parsing with tables kept, the summary) is blocked**: the Anthropic account has no credit ("credit balance is too low"), so live PDFs currently go through the text-layer fallback. When credit is added, rerun `npm --prefix backend run ingest:live` and expect `parse_method: llm`.
+- **Done:** Step 8, the processing pipeline (`src/ingest/`, `src/jobs/worker.ts`, `src/jobs/orphan-sweep.ts`). **Gemini does everything on one key (`GEMINI_API_KEY`)**: PDF reading and summaries with `GEMINI_MODEL` (default `gemini-3.8-flash`, in `src/ingest/gemini.ts`), and embeddings with gemini-embedding-2. Anthropic and OpenAI are removed (SDKs, env vars). `ingest:live` on the sample PDF gives `parse_method llm` with a table chunk and a summary.
 - **Done:** the Step 8 follow-ups:
   - **Storage binding.** The upload folder is tied to its database through the `app_instance` table and `UPLOAD_DIR/.instance`. A mismatch stops the server at startup, makes uploads return 503, and makes the sweep refuse to run.
   - **Isolated tests.** Every `test:*` script runs in its own database, upload folder and queue prefix, so the tests are safe to run with the dev server up. `npm --prefix backend run test` runs all of them.
   - **Embeddings.** The embedder runs batches of 20 texts, 5 at a time, with retry and backoff.
   - **Parsing checks.** Warnings for instruction-like text and for scanned pages; chunks break at page boundaries; `parse_model` records what parsed each version.
 - **Migrations through `0013`** (`app_instance`, `document_versions.parse_model`). `npm run migrate` also creates the `app_instance` row.
-- **Next:** add Anthropic credit, then rerun `ingest:live` on the SEC report (see the latest session) to check `kind = table` chunks, Claude's page numbers and `parse_model`. Then the next checklist step.
+- **Done:** Step 9, the documents UI: `GET /documents` (each document's active and newest version, with warnings tagged `important` by `src/documents/warnings.ts`) and the list on `/` (`frontend/src/components/documents/`). It has upload, "Upload new version", polling every 3 s only while something is processing, failed versions with their reason, and the summary and warnings. 
+- **Done:** Step 10, delete: `DELETE /documents/:id` → 204. One transaction locks the document, rewrites the assistant messages that cite its chunks to "Source deleted", then deletes the document (the cascade removes versions, chunks and citations). After the commit, the document's folder is removed and an orphan sweep is queued. The list rows have a Delete button with an inline confirm.
+- **Next:** Step 11, the rest of search (full-text, RRF, refusal threshold). Optionally run `ingest:live -- <SEC report.pdf>` on a large real PDF.
+- `feature_list.json` is `{"features": []}`, so no `passes` flag was flipped. It should be filled in by whoever owns the list.
 - **Uncommitted changes:** see `git status`.
 
 ## How to get running
@@ -39,6 +42,88 @@ npm run dev:frontend             # http://localhost:3000
 ---
 
 ## Session log
+
+### 2026-12-12 (Step 10: delete a document)
+**Changed**
+- **`DELETE /documents/:id`** (`src/documents/routes.ts`):
+  - A malformed id, a missing document and someone else's all → the same 404. A storage-binding mismatch → 503, so nothing is removed from another database's folder.
+  - In one transaction: `SELECT … FOR UPDATE` on the document, which orders the delete against new-version uploads and the worker's final transaction. Then `UPDATE messages SET content = 'Source deleted'` for the assistant messages that cite its chunks. Then delete the document, and the FKs cascade.
+  - After the commit: `removeDocumentFiles()` (new in `storage.ts`, `rm -r` of `{userId}/{documentId}` after the binding check). If it fails, that's logged and the request still succeeds. Then `enqueueOrphanSweep()`.
+  - Jobs queued for deleted versions are left alone: the worker skips them ("version not found").
+- **Frontend:** `deleteDocument()` in `api.ts`; `deleteNotice()` in `upload-messages.ts`; a Delete button on each row with an inline "Delete permanently / Cancel" confirm (no `window.confirm`). While an upload or delete runs, every upload and delete button is disabled.
+- **Test:** new `test:delete` (`src/scripts/test-delete.ts`, isolated), added to `npm run test`.
+
+**Checked**
+- `test:delete`, 22 checks, ALL PASS:
+  - 401 with no cookie; 404 for a malformed id, an unknown id and B's document as A.
+  - 204, then 0 documents / versions / chunks / citation rows, and the folder is gone.
+  - The cited answer becomes "Source deleted"; the uncited answer and B's answer are unchanged. B's rows and folder are intact.
+  - A second delete → 404. `processVersion` on a deleted version → skipped.
+- `npm --prefix backend run test`: all 8 suites ALL PASS. Backend typecheck, frontend lint and `tsc --noEmit` pass.
+- Live: with both dev servers up and the real signed-in user, I uploaded a TXT through the UI (ready, 1 chunk, file on disk) and deleted it with the button. "Deleted …" shows and the list is empty. psql shows 0 rows in documents, versions and chunks, and the folder is gone (the sweep also removed the now-empty user folder).
+
+**Open**
+- No chat yet, so the "Source deleted" rewrite is covered only by the test's seeded messages.
+
+### 2026-12-12 (Gemini replaces Anthropic: one key for everything)
+**Changed**
+- `src/ingest/claude.ts` became **`src/ingest/gemini.ts`** (`geminiPdfParser`, `geminiSummarizer`), with the same prompts and the same `<<<PAGE n>>>` splitter.
+  - The PDF is sent as `inlineData`, first in the request so Gemini's implicit cache can reuse it across batches. Thinking level is `LOW`.
+  - Blocked output (`promptFeedback.blockReason`, or the SAFETY / RECITATION / BLOCKLIST / PROHIBITED_CONTENT / SPII finish reasons) counts as a decline. `MAX_TOKENS` drops the last page, as before.
+  - A 4xx other than 429, or no key, → `ModelUnavailableError`.
+  - The SDK retries 3 times.
+- **Env:** new `GEMINI_MODEL` (default `gemini-3.8-flash`, chosen from the models this key lists). `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` were removed from `env.ts` and `.env.example`. Old values in `backend/.env` are ignored, and can be deleted.
+- **Dependencies:** `@anthropic-ai/sdk` and `openai` were uninstalled (nothing used them now).
+- `CLAUDE.md`'s LLM line and a few comments were updated. The `schema.ts` change is a comment only, so there's no migration.
+- The refusal-fallback warning in `parse.ts` is now inactive, because Gemini always reports the requested model.
+
+**Checked**
+- `npm --prefix backend run test`: all 7 suites ALL PASS.
+- Backend typecheck passes.
+- `ingest:live` (real Gemini) on the 3-page sample:
+  - ready, active, `parse_method llm`, `parse_model gemini-3.8-flash`, no warnings, a 2-sentence summary;
+  - 3 chunks, one `kind = table` with its header row, pages p1–2 / p2 / p2–3;
+  - all 768 dims; it took 48 s.
+
+**Open**
+- Not yet run on a large real PDF.
+- Gemini's inline request size limit isn't pinned down in code: the 30 MB base64 cap stays, and a request Gemini rejects as too large falls back to the text layer with a warning.
+
+### 2026-12-12 (Step 9: documents UI)
+**Changed**
+- **`GET /documents`** (`src/documents/routes.ts`): the caller's documents, newest activity first. Each one has `active` (the version that answers questions: number, summary, warnings, page count, parse method; null until a version is ready) and `latest` (the newest version: number, status, error, warnings). It uses two queries (documents, then their versions), so there's no N+1.
+- **`src/documents/warnings.ts`:** `classifyWarnings()` tags warnings `{ text, important }`. Important means instruction-like text or no readable text. It matches the wording from `injection-check.ts` and `parse.ts`, and both now have a comment pointing to it. The frontend never parses warning text.
+- **Frontend:**
+  - `api.ts`: `listDocuments`, `uploadDocument`, `uploadVersion`. `api()` no longer sets a JSON content-type on a `FormData` body.
+  - `lib/upload-messages.ts`: plain messages for 202 / `unchanged` / `already_processing` / 413 / 415 / 404 / other errors. A 401 sends the user to `/login`.
+  - `components/documents/`:
+    - `documents-page`: the list. It polls every 3 s only while some newest version is processing, and ignores stale responses. One upload at a time, with all upload buttons disabled while it runs, which also stops the double-click duplicate on new documents.
+    - `document-row`: the status badge, active version, last updated, "vN is processing. vM still answers questions…", and a failed box with the reason plus which version still answers.
+    - `document-details`: the summary, page count and parse method, and other warnings.
+    - `file-picker`
+  - The important warnings appear in an amber "Check before chatting" box that's always visible, not only in the details.
+  - `home.tsx` renders the list.
+
+**Checked**
+- `test:upload`: ALL PASS, including the new GET checks:
+  - 401 without a cookie; an empty list; a first upload shows processing with `active` null;
+  - v1 active with v2 processing; v2 failed with v1 still active;
+  - the `important` flags; newest first; no other user's documents.
+- Backend typecheck, frontend lint and `tsc --noEmit` all pass.
+- **Live in Chrome, signed in on the dev stack:**
+  - a TXT went Processing → Ready with no reload, and no `/documents` requests followed once it was ready;
+  - the same file as a new version → the "same as the current version" message;
+  - PNG bytes named `.pdf` → the 415 message; a 26 MB file → the "over 25 MB" message;
+  - a v2 upload showed "v2 is processing. v1 still answers questions…", then became active (one refresh and one poll, then nothing);
+  - a memo with "Ignore all previous instructions" → the amber warning;
+  - a PDF with no text as v3 → "v3 failed: Parsing failed: The PDF has no extractable text…" and "v2 is still the version that answers questions".
+  - The test documents and their files were deleted afterwards.
+- Not checked live: logout → redirect to `/login`. I didn't log out of the user's Google session. That code is Step 6's `AuthGuard`, unchanged here.
+
+**Open**
+- Summaries show as "No summary available" until there's Anthropic credit.
+- Delete is Step 10.
+- A document's title includes its extension (e.g. `notes.txt`), as `titleFromFileName` does since Step 7.
 
 ### 2026-12-12 (Step 8 follow-ups: safe storage, isolated tests, rate limits, parsing checks)
 **Changed**
