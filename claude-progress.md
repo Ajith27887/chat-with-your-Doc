@@ -39,12 +39,13 @@ Read this file and `feature_list.json` at the start of each session. Add a new e
   - Known limitation (README): follow-up questions like "And Q4?" are often refused, because the search uses only the current question. The planned fix is to rewrite the follow-up into a standalone question with a small model call before searching. Not built.
   - `GEMINI_CHAT_MODEL` is optional and falls back to `GEMINI_MODEL`. The user confirmed that answers use the generation model; gemini-embedding-2 stays the embedding model.
 - **Done:** Step 14, verification of the six conditions (README "How I verified it", evidence in `docs/verification/`). One fix came out of it: `repeatContinuedHeaders` in `ingest/chunk.ts` copies the previous page's table header into a continued table whose header the model left empty.
+- **Done:** Step 15, the one-command run. `docker compose up --build` from a fresh clone with a root `.env` gives a working app (README "How to run"). The backend image runs migrations, then the server, with `NODE_ENV=production` and `COOKIE_SECURE=false`. No database port is published; `npm run db:up` (adds `docker-compose.dev.yml`) is the dev database on 5433. The backend refuses a `JWT_SECRET` that is `change-me` or shorter than 32 characters.
 - **Next, in order:**
-  1. After the embedding quota resets (about 1:30 pm IST, 2026-12-12): ingest the full 80-page Lumentum 10-Q once (`ingest:live -- <file> --keep`, about 192 embeddings), run `search:live` with `docs/verification/sec-questions.json`, put the numbers in place of `FULL_FILING_PLACEHOLDER` in the README, then delete that ingest user.
+  1. After the embedding quota resets (about 1:30 pm IST, 2026-12-12): ingest the full 80-page Lumentum 10-Q once (`ingest:live -- <file> --keep`, about 192 embeddings), run `search:live` with `docs/verification/sec-questions.json`, replace the README's "Large-document check (80-page filing): pending" line with the numbers (small follow-up commit), then delete that ingest user.
   2. Test-data cleanup (ask the user first): ingest users `858c9049…` and `1d25a4d3…`; the Step 14 documents in user-A (`policy.txt`, `memo.txt`, `xss.txt`); user-B and its `banana-bread.txt`. Keep `sec-tables.pdf` and the Northwind sample in user-A for the demo.
 - **Open (from Step 14):** a near-miss off-topic question (another company's revenue) scores 0.681, over `MIN_SIMILARITY`; only the model's not-found rule stops it. Generic key terms (dates on every table) can rank the right table low.
 - `feature_list.json` is `{"features": []}`, so no `passes` flag was flipped. It should be filled in by whoever owns the list.
-- **Uncommitted changes:** see `git status`.
+- **Uncommitted changes:** none at the end of Step 15. Nothing is pushed since `ece10dd`.
 
 ## How to get running
 
@@ -61,10 +62,52 @@ npm run dev:frontend             # http://localhost:3000
 
 ## Session log
 
+### 2026-12-12 (Step 15: one-command Docker run from a fresh clone)
+**Changed:**
+- **Commits:**
+  - `b4b82e0`: the Step 14 README, with `FULL_FILING_PLACEHOLDER` replaced by a "pending" line.
+  - `507afe4`: the Docker setup.
+  - `8476589`: refuse the example `JWT_SECRET`.
+  - `47c3c46`: `JWT_SECRET` must be at least 32 characters.
+- **`backend/Dockerfile`, `frontend/Dockerfile` and their `.dockerignore` files.** The images contain no `.env`, uploads or `node_modules` from the host. The backend runs `node dist/scripts/migrate.js && node dist/index.js`. The frontend gets `NEXT_PUBLIC_API_URL` as a build arg (default `http://localhost:4000`).
+- **`docker-compose.yml`:**
+  - `db` publishes no port. `backend` runs on :4000 with `env_file: .env` (optional) and the `uploads` volume. `frontend` runs on :3000.
+  - Compose sets `NODE_ENV=production`, `COOKIE_SECURE=false`, `FRONTEND_URL`, `DATABASE_URL=…@db:5432` and `UPLOAD_DIR=/app/uploads`.
+- **Dev database:** `docker-compose.dev.yml` (5433) and `npm run db:up`. CLAUDE.md and the README "Development" section use it.
+- **Backend:**
+  - New `COOKIE_SECURE` setting (defaults to true in production).
+  - Startup warnings when `GEMINI_API_KEY` or `GOOGLE_CLIENT_ID` is missing.
+  - `JWT_SECRET` refuses `change-me` (its own message) and values under 32 characters, both with the `openssl rand -hex 32` hint.
+- **`.env.example`:** comments for Docker. It now holds the project's real OAuth client ID, added by the user; client IDs are public.
+- **README:** "How to run" at the top.
+
+**Checked (fresh clone of the local repo into `/tmp/fresh-test`, `docker compose -p fresh-test up --build`):**
+- **First start:**
+  - "Migrations applied: 17 new, 17 total", the `GEMINI_API_KEY` warning, then "backend listening".
+  - `.instance` equals the `app_instance` row. The db port is not published.
+- **Production settings:**
+  - The preflight from `http://localhost:3000` returned `Allow-Origin` and `Allow-Credentials: true`. `NODE_ENV=production`.
+  - The session cookie options are `HttpOnly; SameSite=Lax` without `Secure`.
+- **JWT_SECRET checks:**
+  - Before the fix, the backend started with `change-me`. After it, `change-me` and `1234` both exit 1 with their messages in the container.
+  - `test`, empty and 30 characters are refused, and 32 characters is accepted.
+  - The dev `test:auth` still passes.
+- **Smoke test** (user signed in with Google): a 3-line TXT was ready in under 8 s. "What is the Orion project launch date?" answered "14 March 2027 [1]" from `smoke-test.txt · v1`.
+- **Restart** (`down` without `-v`, then `up -d`):
+  - "0 new, 17 total", the same `.instance` id, no storage mismatch.
+  - The session still worked, the conversation loaded, and the citation panel showed the chunk.
+  - After the delete: 0 documents, 0 chunks, only `.instance` left in the upload volume.
+- **Cleanup:** `down -v --rmi local` with `-p fresh-test` removed only `fresh-test_*` volumes and images. `chat-with-your-doc_pgdata` and the dev db are intact. `/tmp/fresh-test` was deleted.
+- Backend typecheck, frontend lint and `tsc --noEmit` pass. Embeddings used: about 3.
+
+**Open:**
+- Push when ready; the clone test used the local repo, not GitHub.
+- Before the Step 15 commits, a plain `docker compose up -d db` published 5433. Now only `npm run db:up` does.
+
 ### 2026-12-12 (Step 14: verification of the six conditions)
 **Changed:**
 - **`ingest/chunk.ts`:** `repeatContinuedHeaders`. When the first table on a page has a header of only empty cells, and the last table on the page before has the same column count and a named header, that header is copied in. `test-chunk.ts` has 8 new checks, including 5 cases where the header must not be copied.
-- **README:** a new "How I verified it" section (one evidence line per condition, the SEC threshold table, timings, AI mistakes). The 80-page row is `FULL_FILING_PLACEHOLDER` until the quota resets.
+- **README:** a new "How I verified it" section (one evidence line per condition, the SEC threshold table, timings, AI mistakes). The 80-page row was a placeholder; it was committed as a "pending" line in Step 15.
 - **`docs/verification/`:** `14a-automated.txt`, `14b-search-live-sec12.txt`, `sec-questions.json`, `14b-14g-checks.md`, and 13 screenshots with the top bar (the email) cropped off. IDs and emails are masked as user-A/user-B and `<uuid>`.
 
 **Checked:**
