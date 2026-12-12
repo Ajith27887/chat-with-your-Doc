@@ -14,7 +14,12 @@ const schema = z.object({
   PORT: z.coerce.number().int().positive().default(4000),
   FRONTEND_URL: z.url().default("http://localhost:3000"),
   DATABASE_URL: z.string().min(1),
-  JWT_SECRET: z.string().min(1),
+  // Signs session cookies. "change-me" is the value published in
+  // .env.example, so cookies signed with it could be forged by anyone.
+  JWT_SECRET: z
+    .string()
+    .min(1)
+    .refine((v) => v !== "change-me", "JWT_SECRET is still the example value. Generate one with: openssl rand -hex 32"),
   // OAuth client ID from Google Cloud. Optional so scripts and the dev server
   // start without it; POST /auth/google returns 503 until it is set.
   GOOGLE_CLIENT_ID: z.string().optional(),

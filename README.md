@@ -14,7 +14,7 @@ Open http://localhost:3000 and sign in with Google.
 What to put in `.env`:
 
 - `GEMINI_API_KEY`: a Google AI Studio key. It is the only AI key. Without it the app starts, but uploads fail to process and chat can't answer, and the backend log says so at startup.
-- `JWT_SECRET`: any long random string (`openssl rand -hex 32`).
+- `JWT_SECRET`: any long random string (`openssl rand -hex 32`). The backend refuses to start while it is still the example value `change-me`.
 - `GOOGLE_CLIENT_ID` is already set to this project's OAuth client, which allows http://localhost:3000. If you use your own client, add that origin to it.
 
 On the first start the backend applies all database migrations, then binds the new uploads volume to the database (`.instance`). `docker compose logs backend` shows both. `docker compose down` stops everything and keeps the documents. `docker compose down -v` also deletes the database and upload volumes.
