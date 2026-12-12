@@ -1,0 +1,134 @@
+# Step 15: search:live on the full 80-page Lumentum 10-Q (2026-12-12)
+# Ingest: ingest:live --keep, ready in 528.7 s, 188 chunks (57 tables), parse_model gemini-3.1-flash-lite;
+#   pages 74-75 fell back to the text layer (RECITATION), as in the earlier run.
+# Questions: docs/verification/sec-questions.json. Their expectedPage values are pages of the
+#   12-page cut, so every page PASS/FAIL line below is meaningless on the full filing (the
+#   'FAILED' count at the end is those lines). The right chunks are present: income statement
+#   p3, balance sheet p5, continued cash-flow table p7, EPS p12, pension footnote p20,
+#   amortization table p22. Only bestSimilarity is the measurement here.
+# User id masked as <user>.
+
+
+Q: What was Lumentum's net revenue for the three months ended September 26, 2026?  [income statement (table)]
+   bestSimilarity 0.8382   keyTerms ["Lumentum","September","26","2026"]
+   1. p41–42  text  sim 0.7858 fts yes key no  rrf 0.03028  lumentum-10q.pdf v1: During the three months ended September 26, 2026, two end cu
+   2. p2      table sim 0.7756 fts no  key yes rrf 0.02929  lumentum-10q.pdf v1: | | Page | | :--- | :--- | | **PART I - FINANCIAL INFORMATIO
+   3. p53     text  sim 0.7924 fts no  key yes rrf 0.02878  lumentum-10q.pdf v1: For the three months ended September 26, 2026, net revenue f
+   4. p33     text  sim 0.7723 fts no  key yes rrf 0.02869  lumentum-10q.pdf v1: During the three months ended September 27, 2025, we recorde
+   5. p69     table sim 0.7390 fts no  key yes rrf 0.01639  lumentum-10q.pdf v1: | Exhibit No. | Exhibit Description | Incorporated by Refere
+   6. p3      table sim 0.8382 fts no  key no  rrf 0.01639  lumentum-10q.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   7. p42     table sim 0.8346 fts no  key no  rrf 0.01613  lumentum-10q.pdf v1: | | September 26, 2026 Amount | September 26, 2026 % of Tota
+   8. p12–13  text  sim 0.7023 fts yes key no  rrf 0.01613  lumentum-10q.pdf v1: Potentially dilutive common shares result from stock-based b
+   FAIL  expected page 1 in the results
+   FAIL  top result covers page 1 and contains "Net revenue"
+
+Q: What were total assets as of September 26, 2026?  [balance sheet (table)]
+   bestSimilarity 0.8099   keyTerms ["September","26","2026"]
+   1. p5      table sim 0.8044 fts yes key yes rrf 0.04615  lumentum-10q.pdf v1: | | September 26, 2026 | June 27, 2026 | | :--- | :--- | :--
+   2. p17     table sim 0.7777 fts yes key no  rrf 0.03202  lumentum-10q.pdf v1: | | Level 1 | Level 2 | Level 3 | Total | |---|---|---|---|-
+   3. p18     text  sim 0.7580 fts no  key yes rrf 0.03077  lumentum-10q.pdf v1: As of September 26, 2026 and June 27, 2026, the carrying val
+   4. p22     table sim 0.7440 fts yes key no  rrf 0.02957  lumentum-10q.pdf v1: | September 26, 2026 | Gross Carrying Amounts | Accumulated 
+   5. p58–59  text  sim 0.7394 fts no  key yes rrf 0.02814  lumentum-10q.pdf v1: The short-term portion of the Japan Term Loans is recorded a
+   6. p21     table sim 0.8099 fts no  key no  rrf 0.01639  lumentum-10q.pdf v1: | | Total | | :--- | :--- | | Balances as of June 27, 2026 |
+   7. p69     table sim 0.6579 fts no  key yes rrf 0.01639  lumentum-10q.pdf v1: | Exhibit No. | Exhibit Description | Incorporated by Refere
+   8. p2      table sim 0.7056 fts no  key yes rrf 0.01613  lumentum-10q.pdf v1: | | Page | | :--- | :--- | | **PART I - FINANCIAL INFORMATIO
+   FAIL  expected page 3 in the results
+   FAIL  top result covers page 3 and contains "Total assets"
+
+Q: How much cash was paid for taxes in the quarter?  [continued cash-flow table]
+   bestSimilarity 0.7879   keyTerms []
+   1. p7      table sim 0.7879 fts no  key no  rrf 0.01639  lumentum-10q.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   2. p6      table sim 0.7487 fts no  key no  rrf 0.01613  lumentum-10q.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   3. p58–59  text  sim 0.7357 fts no  key no  rrf 0.01587  lumentum-10q.pdf v1: The short-term portion of the Japan Term Loans is recorded a
+   4. p54     text  sim 0.7340 fts no  key no  rrf 0.01563  lumentum-10q.pdf v1: We recorded a tax provision of $10.0 million and $1.0 millio
+   5. p59     text  sim 0.7315 fts no  key no  rrf 0.01538  lumentum-10q.pdf v1: Cash from operating activities was $57.9 million during the 
+   6. p54     table sim 0.7226 fts no  key no  rrf 0.01515  lumentum-10q.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   7. p60     text  sim 0.7148 fts no  key no  rrf 0.01493  lumentum-10q.pdf v1: **Financing Cash Flow** Cash used in financing activities of
+   8. p33     text  sim 0.7112 fts no  key no  rrf 0.01471  lumentum-10q.pdf v1: During the three months ended September 27, 2025, we recorde
+   FAIL  expected page 5 in the results
+   FAIL  top result covers page 5 and contains "Cash paid for taxes"
+
+Q: What was diluted net income per share?  [EPS note (table)]
+   bestSimilarity 0.7700   keyTerms []
+   1. p12     text  sim 0.7515 fts yes key no  rrf 0.03252  lumentum-10q.pdf v1: LUMENTUM HOLDINGS INC. NOTES TO CONDENSED CONSOLIDATED FINAN
+   2. p12     table sim 0.7700 fts yes key no  rrf 0.03202  lumentum-10q.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   3. p12–13  text  sim 0.7112 fts yes key no  rrf 0.03175  lumentum-10q.pdf v1: Potentially dilutive common shares result from stock-based b
+   4. p3      table sim 0.7283 fts yes key no  rrf 0.03175  lumentum-10q.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   5. p4      table sim 0.6936 fts no  key no  rrf 0.01538  lumentum-10q.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   6. p8      table sim 0.6839 fts no  key no  rrf 0.01515  lumentum-10q.pdf v1: | | Common Stock Shares | Common Stock Amount | Additional P
+   7. p2–3    text  sim 0.6789 fts no  key no  rrf 0.01493  lumentum-10q.pdf v1: 1 PART I - FINANCIAL INFORMATION ITEM 1. FINANCIAL STATEMENT
+   8. p50     table sim 0.6787 fts no  key no  rrf 0.01471  lumentum-10q.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   FAIL  expected page 7 in the results
+   FAIL  top result covers page 7 and contains "per share"
+
+Q: Which countries have defined benefit pension plans?  [footnote text]
+   bestSimilarity 0.6938   keyTerms []
+   1. p20     text  sim 0.6938 fts no  key no  rrf 0.01639  lumentum-10q.pdf v1: (1) We have defined benefit pension plans in Japan, Switzerl
+   2. p32     text  sim 0.6103 fts no  key no  rrf 0.01613  lumentum-10q.pdf v1: (1) In fiscal year 2019, we established the functional curre
+   3. p20     table sim 0.6017 fts no  key no  rrf 0.01587  lumentum-10q.pdf v1: | | September 26, 2026 | June 27, 2026 | |---|---|---| | Ass
+   4. p42     table sim 0.5984 fts no  key no  rrf 0.01563  lumentum-10q.pdf v1: | Property, plant and equipment, net | September 26, 2026 | 
+   5. p32     table sim 0.5912 fts no  key no  rrf 0.01538  lumentum-10q.pdf v1: | | Foreign Currency Translation Adjustments, Net of Tax (1)
+   6. p57     text  sim 0.5909 fts no  key no  rrf 0.01515  lumentum-10q.pdf v1: (1) The amounts of operating lease liabilities do not includ
+   7. p57     table sim 0.5823 fts no  key no  rrf 0.01493  lumentum-10q.pdf v1: | | | Payments Due | | | :--- | :--- | :--- | :--- | | **Con
+   8. p32     table sim 0.5786 fts no  key no  rrf 0.01471  lumentum-10q.pdf v1: | | Foreign Currency Translation Adjustments, Net of Tax (1)
+   FAIL  expected page 11 in the results
+   FAIL  top result covers page 11 and contains "pension"
+
+Q: How much amortization of intangible assets is expected in fiscal 2028?  [paraphrase (future amortization)]
+   bestSimilarity 0.8264   keyTerms ["2028"]
+   1. p22     table sim 0.8264 fts no  key yes rrf 0.03009  lumentum-10q.pdf v1: | Fiscal Years | | | :--- | :--- | | Remainder of 2027 | $ 9
+   2. p30     table sim 0.7091 fts no  key yes rrf 0.02963  lumentum-10q.pdf v1: | Fiscal Years | 2026 Notes | 2028 Notes | 2029 Notes | 2032
+   3. p29     table sim 0.6963 fts no  key yes rrf 0.02857  lumentum-10q.pdf v1: | June 27, 2026 | 2026 Notes | 2028 Notes | 2029 Notes | 203
+   4. p11     text  sim 0.6892 fts no  key yes rrf 0.02740  lumentum-10q.pdf v1: LUMENTUM HOLDINGS INC. NOTES TO CONDENSED CONSOLIDATED FINAN
+   5. p10     text  sim 0.6718 fts no  key yes rrf 0.02699  lumentum-10q.pdf v1: *Accounting Pronouncements Not Yet Effective* In December 20
+   6. p29     table sim 0.6949 fts no  key yes rrf 0.02658  lumentum-10q.pdf v1: | September 26, 2026 | 2026 Notes | 2028 Notes | 2029 Notes 
+   7. p27     text  sim 0.6629 fts no  key yes rrf 0.01639  lumentum-10q.pdf v1: The 2028 Notes bear interest at a rate of 0.50% per year, pa
+   8. p22     text  sim 0.7912 fts no  key no  rrf 0.01613  lumentum-10q.pdf v1: Based on the carrying amount of our acquired intangible asse
+   FAIL  expected page 12 in the results
+   FAIL  top result covers page 12 and contains "2028"
+
+Q: Who won the 2022 football world cup?  [off-topic]
+   bestSimilarity 0.5276   keyTerms ["2022"]
+   1. p27     text  sim 0.4742 fts no  key yes rrf 0.01639  lumentum-10q.pdf v1: Table of Contents LUMENTUM HOLDINGS INC. NOTES TO CONDENSED 
+   2. p3      table sim 0.5276 fts no  key no  rrf 0.01639  lumentum-10q.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   3. p55     text  sim 0.5059 fts no  key yes rrf 0.01613  lumentum-10q.pdf v1: The total amount of cash held by the non-United States entit
+   4. p41     table sim 0.5259 fts no  key no  rrf 0.01613  lumentum-10q.pdf v1: | Net revenue: | September 26, 2026 Amount | September 26, 2
+   5. p32     text  sim 0.5257 fts no  key no  rrf 0.01587  lumentum-10q.pdf v1: (1) In fiscal year 2019, we established the functional curre
+   6. p60     text  sim 0.4710 fts no  key yes rrf 0.01587  lumentum-10q.pdf v1: We are exposed to equity price risk related to the conversio
+   7. p13     table sim 0.5245 fts no  key no  rrf 0.01563  lumentum-10q.pdf v1: | | Fair Value | |---|---| | Total purchase price considerat
+   8. p80     text  sim 0.5242 fts no  key no  rrf 0.01538  lumentum-10q.pdf v1: Exhibit 32.2 LUMENTUM HOLDINGS INC. CERTIFICATION PURSUANT T
+
+Q: What is the recipe for chocolate cake?  [off-topic]
+   bestSimilarity 0.5305   keyTerms []
+   1. p58     text  sim 0.5305 fts no  key no  rrf 0.01639  lumentum-10q.pdf v1: The table below summarizes the applicable conversion price a
+   2. p23     text  sim 0.5197 fts no  key no  rrf 0.01613  lumentum-10q.pdf v1: **Note 9. Debt** Our debt consists of the following:
+   3. p2      text  sim 0.5194 fts no  key no  rrf 0.01587  lumentum-10q.pdf v1: **TABLE OF CONTENTS**
+   4. p17     text  sim 0.5137 fts no  key no  rrf 0.01563  lumentum-10q.pdf v1: (1) Excludes $489.2 million in cash held in our bank account
+   5. p50     table sim 0.5083 fts no  key no  rrf 0.01538  lumentum-10q.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   6. p69     table sim 0.5060 fts no  key no  rrf 0.01515  lumentum-10q.pdf v1: | Exhibit No. | Exhibit Description | Incorporated by Refere
+   7. p42     table sim 0.5059 fts no  key no  rrf 0.01493  lumentum-10q.pdf v1: | | September 26, 2026 Amount | September 26, 2026 % of Tota
+   8. p2      table sim 0.5043 fts no  key no  rrf 0.01471  lumentum-10q.pdf v1: | | Page | | :--- | :--- | | **PART I - FINANCIAL INFORMATIO
+
+Q: What was Apple's iPhone revenue last quarter?  [near-miss off-topic (finance, other company)]
+   bestSimilarity 0.6783   keyTerms ["Apple"]
+   1. p3      table sim 0.6783 fts no  key no  rrf 0.01639  lumentum-10q.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   2. p51     table sim 0.6753 fts no  key no  rrf 0.01613  lumentum-10q.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   3. p42     table sim 0.6701 fts no  key no  rrf 0.01587  lumentum-10q.pdf v1: | | September 26, 2026 Amount | September 26, 2026 % of Tota
+   4. p52     table sim 0.6644 fts no  key no  rrf 0.01563  lumentum-10q.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   5. p41     table sim 0.6584 fts no  key no  rrf 0.01538  lumentum-10q.pdf v1: | Net revenue: | September 26, 2026 Amount | September 26, 2
+   6. p54     table sim 0.6463 fts no  key no  rrf 0.01515  lumentum-10q.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   7. p50     table sim 0.6460 fts no  key no  rrf 0.01493  lumentum-10q.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   8. p52     text  sim 0.6443 fts no  key no  rrf 0.01471  lumentum-10q.pdf v1: **Net Revenue** Net revenue increased by $728.8 million, or 
+
+bestSimilarity by question:
+  on-topic  0.8382  What was Lumentum's net revenue for the three months ended September 26, 2026? [income statement (table)]
+  on-topic  0.8099  What were total assets as of September 26, 2026? [balance sheet (table)]
+  on-topic  0.7879  How much cash was paid for taxes in the quarter? [continued cash-flow table]
+  on-topic  0.7700  What was diluted net income per share? [EPS note (table)]
+  on-topic  0.6938  Which countries have defined benefit pension plans? [footnote text]
+  on-topic  0.8264  How much amortization of intangible assets is expected in fiscal 2028? [paraphrase (future amortization)]
+  off-topic 0.5276  Who won the 2022 football world cup? [off-topic]
+  off-topic 0.5305  What is the recipe for chocolate cake? [off-topic]
+  off-topic 0.6783  What was Apple's iPhone revenue last quarter? [near-miss off-topic (finance, other company)]
+
+12 FAILED

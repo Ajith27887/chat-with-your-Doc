@@ -271,9 +271,23 @@ On the 12-page table cut of the Lumentum 10-Q (36 chunks):
 | Who won the 2022 football world cup? | off-topic | 0.544 |
 | What is the recipe for chocolate cake? | off-topic | 0.526 |
 
-0.6 separates on-topic questions from unrelated ones on both the 3-page sample and this filing. It does not stop a question about the same kind of figure for another company (0.681). A threshold around 0.685 would separate all nine questions here, but the gap to the lowest on-topic question (0.692) is 0.011, from one near-miss question on one 12-page document. That is too thin to tune on, so 0.6 stays, and these questions rely on the next defence: the model is told to return "not found" when the chunks don't answer, and Gate 3 checks every citation. The full-filing numbers below decide whether that gap holds on a long document.
+0.6 separates on-topic questions from unrelated ones on both the 3-page sample and this filing. It does not stop a question about the same kind of figure for another company (0.681). A threshold around 0.685 would separate all nine questions here, but the gap to the lowest on-topic question (0.692) is 0.011, from one near-miss question on one 12-page document. That is too thin to tune on, so 0.6 stays, and these questions rely on the next defence: the model is told to return "not found" when the chunks don't answer, and Gate 3 checks every citation. The full-filing numbers below check whether that holds on a long document.
 
-Large-document check (80-page filing): pending — runs after the daily embedding quota resets. The 12-page table cut results are above.
+On the full 80-page filing (188 chunks, 57 tables; output in [`docs/verification/15-search-live-full80.txt`](docs/verification/15-search-live-full80.txt)), with the same questions:
+
+| Question | Kind | 12-page cut | 80 pages |
+| --- | --- | --- | --- |
+| What was Lumentum's net revenue for the three months ended September 26, 2026? | on-topic (table) | 0.758 | 0.838 |
+| How much amortization of intangible assets is expected in fiscal 2028? | on-topic (paraphrase) | 0.831 | 0.826 |
+| What were total assets as of September 26, 2026? | on-topic (table) | 0.838 | 0.810 |
+| How much cash was paid for taxes in the quarter? | on-topic (continued table) | 0.785 | 0.788 |
+| What was diluted net income per share? | on-topic (table) | 0.771 | 0.770 |
+| Which countries have defined benefit pension plans? | on-topic (footnote) | 0.692 | 0.694 |
+| What was Apple's iPhone revenue last quarter? | off-topic, near miss | 0.681 | 0.678 |
+| What is the recipe for chocolate cake? | off-topic | 0.526 | 0.531 |
+| Who won the 2022 football world cup? | off-topic | 0.544 | 0.528 |
+
+Six times the text didn't raise the off-topic scores: unrelated questions stay at 0.53, far below 0.6, and the near miss stays at 0.68. The gap between the near miss and the lowest on-topic question is still small (0.016), so the decision above holds: 0.6 stays, and near-miss questions are stopped by the model's not-found rule and Gate 3, not by the threshold. The right chunk was in the top 8 for every on-topic question (the page checks in the output refer to the 12-page cut's page numbers). The income statement ranked 6th on net revenue, because the question's dates match many tables, which is the ranking weakness noted below.
 
 ### Timings
 
