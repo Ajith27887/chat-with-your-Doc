@@ -2,7 +2,14 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { GoogleSignIn } from "./google-sign-in";
 
-const copy = {
+type Copy = {
+  title: string;
+  subtitle: string;
+  switchText?: string;
+  switchLink?: { href: string; label: string };
+};
+
+const copy: Record<"signin" | "signup", Copy> = {
   signin: {
     title: "Log in",
     subtitle: "Welcome back. Sign in to chat with your documents.",
@@ -12,8 +19,6 @@ const copy = {
   signup: {
     title: "Create your account",
     subtitle: "Upload documents and ask questions about them.",
-    switchText: "Already have an account?",
-    switchLink: { href: "/login", label: "Log in" },
   },
 };
 
@@ -29,12 +34,14 @@ export function AuthCard({ mode }: { mode: "signin" | "signup" }) {
         <Suspense fallback={<div className="min-h-11" />}>
           <GoogleSignIn mode={mode} />
         </Suspense>
-        <p className="mt-8 text-sm text-zinc-600 dark:text-zinc-400">
-          {c.switchText}{" "}
-          <Link href={c.switchLink.href} className="font-medium text-foreground underline underline-offset-4">
-            {c.switchLink.label}
-          </Link>
-        </p>
+        {c.switchLink && (
+          <p className="mt-8 text-sm text-zinc-600 dark:text-zinc-400">
+            {c.switchText}{" "}
+            <Link href={c.switchLink.href} className="font-medium text-foreground underline underline-offset-4">
+              {c.switchLink.label}
+            </Link>
+          </p>
+        )}
       </div>
     </main>
   );
