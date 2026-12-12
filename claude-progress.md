@@ -49,7 +49,7 @@ Read this file and `feature_list.json` at the start of each session. Add a new e
 ## How to get running
 
 ```bash
-docker compose up -d db          # Postgres + pgvector on localhost:5433
+npm run db:up                    # Postgres + pgvector on localhost:5433 (docker-compose.dev.yml)
 npm run install:all
 npm run dev:backend              # http://localhost:4000/health
 npm run dev:frontend             # http://localhost:3000

@@ -7,6 +7,10 @@ const defaultUploadDir = fileURLToPath(new URL("../uploads", import.meta.url));
 
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  // Whether the session cookie gets the Secure flag. Defaults to true in
+  // production; set "false" only when serving over plain http (the Docker
+  // setup on http://localhost).
+  COOKIE_SECURE: z.enum(["true", "false"]).optional(),
   PORT: z.coerce.number().int().positive().default(4000),
   FRONTEND_URL: z.url().default("http://localhost:3000"),
   DATABASE_URL: z.string().min(1),
@@ -54,7 +58,12 @@ if (!parsed.success) {
   process.exit(1);
 }
 
-export const env = parsed.data;
+export const env = {
+  ...parsed.data,
+  COOKIE_SECURE: parsed.data.COOKIE_SECURE
+    ? parsed.data.COOKIE_SECURE === "true"
+    : parsed.data.NODE_ENV === "production",
+};
 
 // An old .env may still set GEMINI_MODEL, which once chose the parse model.
 // Say it's ignored, so nobody thinks they're parsing with that model.

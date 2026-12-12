@@ -1,0 +1,7 @@
+# Local development only: publishes the database on host port 5433.
+# Used only when named with -f (npm run db:up); deliberately not called
+# docker-compose.override.yml, which Compose would load for everyone.
+services:
+  db:
+    ports:
+      - "5433:5432"

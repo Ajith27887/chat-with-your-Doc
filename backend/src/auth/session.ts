@@ -29,7 +29,7 @@ export function verifySession(token: string): string | null {
 const cookieOptions: CookieOptions = {
   httpOnly: true,
   sameSite: "lax",
-  secure: env.NODE_ENV === "production",
+  secure: env.COOKIE_SECURE,
   path: "/",
 };
 

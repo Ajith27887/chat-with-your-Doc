@@ -1,3 +1,42 @@
+## How to run
+
+Needs Docker with Compose v2.24 or newer, and ports 3000 and 4000 free.
+
+```bash
+git clone https://github.com/Ajith27887/chat-with-your-Doc.git chat-with-your-doc
+cd chat-with-your-doc
+cp .env.example .env        # then edit .env: set GEMINI_API_KEY and JWT_SECRET
+docker compose up --build
+```
+
+Open http://localhost:3000 and sign in with Google.
+
+What to put in `.env`:
+
+- `GEMINI_API_KEY`: a Google AI Studio key. It is the only AI key. Without it the app starts, but uploads fail to process and chat can't answer, and the backend log says so at startup.
+- `JWT_SECRET`: any long random string (`openssl rand -hex 32`).
+- `GOOGLE_CLIENT_ID` is already set to this project's OAuth client, which allows http://localhost:3000. If you use your own client, add that origin to it.
+
+On the first start the backend applies all database migrations, then binds the new uploads volume to the database (`.instance`). `docker compose logs backend` shows both. `docker compose down` stops everything and keeps the documents. `docker compose down -v` also deletes the database and upload volumes.
+
+`NEXT_PUBLIC_API_URL` is built into the frontend, so after changing it, run `docker compose up --build` again. The database port is not published. The backend reaches it inside Docker as `db:5432`.
+
+### Development
+
+Run the database in Docker and the two servers on your machine:
+
+```bash
+npm run db:up               # Postgres + pgvector on localhost:5433 (adds docker-compose.dev.yml)
+cp .env.example backend/.env
+echo "NEXT_PUBLIC_API_URL=http://localhost:4000" > frontend/.env.local
+npm run install:all
+npm run migrate
+npm run dev:backend         # http://localhost:4000/health
+npm run dev:frontend        # http://localhost:3000
+```
+
+Stop the Docker backend and frontend first (`docker compose stop backend frontend`), because they use the same ports.
+
 ## Database
 
 Start the Postgres + pgvector database (exposed on host port 5433):

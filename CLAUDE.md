@@ -29,8 +29,10 @@ From the repo root:
 npm run install:all        # install backend + frontend deps
 npm run dev:backend        # tsx watch on :4000
 npm run dev:frontend       # next dev on :3000
-docker compose up -d db    # pgvector/pg17 on host port 5433
+npm run db:up              # dev database: pgvector/pg17 on host port 5433
 ```
+
+`npm run db:up` runs `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d db`. Use it for the dev database, not plain `docker compose up -d db`: `docker-compose.yml` publishes no database port, so the plain command would recreate the dev container without 5433. The full app runs with `docker compose up --build` (backend and frontend images, root `.env`; see README "How to run"). Test it from a fresh clone with its own project name (`-p fresh-test`).
 
 Backend (`cd backend`): `npm run typecheck`, `npm run build` (outputs to `dist/`), `npm run db:generate` (Drizzle migration from the schema), `npm run db:migrate`, `npm run db:check` (runs `select 1` through the shared `db` from `src/db/client.ts`).
 
@@ -40,7 +42,7 @@ There's no test framework set up yet.
 
 ## Environment
 
-Copy `.env.example` to `backend/.env` (the backend loads it with `dotenv/config`, and so does `drizzle.config.ts`). In the example, `DATABASE_URL` uses port **5433**, which is where the docker compose database listens. Change it to 5432 for a Postgres installed directly on your machine. The frontend reads `NEXT_PUBLIC_API_URL`.
+For local development, copy `.env.example` to `backend/.env` (the backend loads it with `dotenv/config`, and so does `drizzle.config.ts`). In the example, `DATABASE_URL` uses port **5433**, which is where `npm run db:up` publishes the database. Change it to 5432 for a Postgres installed directly on your machine. For the Docker run, the root `.env` is used instead, and compose overrides `DATABASE_URL`, `UPLOAD_DIR`, `NODE_ENV=production` and `COOKIE_SECURE=false`. The frontend reads `NEXT_PUBLIC_API_URL`.
 
 ## Working on features
 

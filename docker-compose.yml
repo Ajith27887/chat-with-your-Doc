@@ -1,3 +1,6 @@
+# One command: cp .env.example .env, fill in the keys, docker compose up --build.
+# The database port is not published; the backend reaches it as db:5432.
+# For local development (database only, on host port 5433): npm run db:up
 services:
   db:
     image: pgvector/pgvector:pg17
@@ -5,8 +8,6 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: chatdocs
-    ports:
-      - "5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -14,5 +15,41 @@ services:
       interval: 5s
       retries: 10
 
+  backend:
+    build: ./backend
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: production
+      # Served over plain http://localhost, so the cookie can't be Secure.
+      COOKIE_SECURE: "false"
+      PORT: "4000"
+      # CORS origin (with credentials): where the browser loads the frontend.
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+      DATABASE_URL: postgres://postgres:postgres@db:5432/chatdocs
+      UPLOAD_DIR: /app/uploads
+    volumes:
+      - uploads:/app/uploads
+    ports:
+      - "4000:4000"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # Built into the bundle and called from the browser, so localhost, not backend.
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000}
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
 volumes:
   pgdata:
+  uploads:
