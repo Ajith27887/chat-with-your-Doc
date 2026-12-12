@@ -40,12 +40,10 @@ Read this file and `feature_list.json` at the start of each session. Add a new e
   - `GEMINI_CHAT_MODEL` is optional and falls back to `GEMINI_MODEL`. The user confirmed that answers use the generation model; gemini-embedding-2 stays the embedding model.
 - **Done:** Step 14, verification of the six conditions (README "How I verified it", evidence in `docs/verification/`). One fix came out of it: `repeatContinuedHeaders` in `ingest/chunk.ts` copies the previous page's table header into a continued table whose header the model left empty.
 - **Done:** Step 15, the one-command run. `docker compose up --build` from a fresh clone with a root `.env` gives a working app (README "How to run"). The backend image runs migrations, then the server, with `NODE_ENV=production` and `COOKIE_SECURE=false`. No database port is published; `npm run db:up` (adds `docker-compose.dev.yml`) is the dev database on 5433. The backend refuses a `JWT_SECRET` that is `change-me` or shorter than 32 characters.
-- **Next, in order:**
-  1. After the embedding quota resets (about 1:30 pm IST, 2026-12-12): ingest the full 80-page Lumentum 10-Q once (`ingest:live -- <file> --keep`, about 192 embeddings), run `search:live` with `docs/verification/sec-questions.json`, replace the README's "Large-document check (80-page filing): pending" line with the numbers (small follow-up commit), then delete that ingest user.
-  2. Test-data cleanup (ask the user first): ingest users `858c9049…` and `1d25a4d3…`; the Step 14 documents in user-A (`policy.txt`, `memo.txt`, `xss.txt`); user-B and its `banana-bread.txt`. Keep `sec-tables.pdf` and the Northwind sample in user-A for the demo.
-- **Open (from Step 14):** a near-miss off-topic question (another company's revenue) scores 0.681, over `MIN_SIMILARITY`; only the model's not-found rule stops it. Generic key terms (dates on every table) can rank the right table low.
+- **Done:** the submission wrap-up. The 80-page check is in the README (on-topic 0.694–0.838, off-topic about 0.53, near miss 0.678). The test data is cleaned up: the dev database holds only user-A with `sec-tables.pdf` and Northwind. The README has the submission sections, and `docs/prompts.md` holds the main prompts. Everything is pushed to `origin/main`.
+- **Open (from Step 14):** a near-miss off-topic question (another company's revenue) scores 0.678–0.681 (12-page cut and full 80 pages), over `MIN_SIMILARITY`; only the model's not-found rule stops it. Generic key terms (dates on every table) can rank the right table low.
 - `feature_list.json` is `{"features": []}`, so no `passes` flag was flipped. It should be filled in by whoever owns the list.
-- **Uncommitted changes:** none at the end of Step 15. Nothing is pushed since `ece10dd`.
+- **Uncommitted changes:** none. `main` is pushed to GitHub.
 
 ## How to get running
 
@@ -61,6 +59,26 @@ npm run dev:frontend             # http://localhost:3000
 ---
 
 ## Session log
+
+### 2026-12-12 (submission wrap-up: 80-page check, cleanup, README, push)
+**Changed:**
+- `c7df6b8`: the README's 80-page table, plus `docs/verification/15-search-live-full80.txt` (masked).
+  - The full Lumentum 10-Q was ready in 529 s, with 188 chunks (57 tables). Pages 74–75 fell back to the text layer (RECITATION).
+  - On-topic scores were 0.694–0.838 and off-topic 0.528/0.531, with the near miss at 0.678. These are within 0.025 of the 12-page cut, so `MIN_SIMILARITY` stays at 0.6.
+- `36f026a`: the README sections How it works, Decisions and why, What I chose not to build, Biggest risks, and How it was built with AI. Also `docs/prompts.md`: the main prompts per step, plus 3 places where the AI was wrong.
+
+**Test-data cleanup (dev database, user approved):**
+- I deleted the ingest users `858c9049…`, `1d25a4d3…` and `19990ad8…` (the 80-page run), plus user-B `b45506e3…` and its file. I did this with a one-off script that deletes the user row (the cascade removes the rest) and removes its upload folder.
+- I deleted user-A's `policy.txt`, `xss.txt` and `memo.txt` through the app's Delete button.
+- Result: 1 user, 2 documents, 2 versions, 41 chunks. `backend/uploads` holds `.instance` and user-A's folder. The orphan sweep ran after each delete with removed 0 and no errors.
+
+**Push and checks:**
+- On the full history, the `AIza…|sk-ant-|GOCSPX-` grep printed nothing. `git status` was clean, and no `.env` or `uploads/` files are tracked.
+- I pushed `c292556..36f026a`.
+- I cloned fresh from GitHub. HEAD was `36f026a`, and after `cp .env.example .env`, both `docker compose config --quiet` and the run with `-f docker-compose.dev.yml` exited 0. The Dockerfiles, `.dockerignore` files, lockfiles, the 17 migrations and `docs/prompts.md` are all present. I removed the clone afterwards.
+- No code changed, so I skipped the typecheck and lint.
+
+**Open:** `feature_list.json` is still empty.
 
 ### 2026-12-12 (Step 15: one-command Docker run from a fresh clone)
 **Changed:**
