@@ -6,6 +6,57 @@ The conventions every session followed are in [`CLAUDE.md`](../CLAUDE.md), [`AGE
 
 Every step prompt names the brief's six conditions it serves: **Wrong answer**, **Private**, **Versions**, **Tables**, **Others' documents** and **Delete**.
 
+## Project map
+
+What each step built, as it stands in the code. The prompts below follow this order.
+
+```
+ViralLens: Chat With Your Documents  (as built)
+│
+├── Setup
+│   ├── Step 1   Repo: frontend/ + backend/ (separate packages) + .env.example + CLAUDE.md
+│   ├── Step 2   Postgres 17 + pgvector in Docker (dev: npm run db:up → port 5433)
+│   └── Step 3   Express 5 + TypeScript: /health, error handler, zod env check, CORS with credentials
+│                EMBEDDING_DIM = 768 for gemini-embedding-2 (src/embeddings/config.ts)
+│
+├── Database (Step 4: Drizzle, src/db/schema.ts, migrations 0000–0016)
+│   app_instance ─────────────────── ties UPLOAD_DIR to this database (.instance file)
+│   users ────────────────────────── 4c  Google account (google_sub), owner of everything
+│    ├── documents ────────────────── 4d  one logical file ("Contract A")
+│    │    └── document_versions ────── 4e  v1, v2 … only one active; summary, warnings, parse_model
+│    │         └── chunks ──────────── 4f  text/table pieces + embedding(768) + tsv; (version_id, user_id) FK
+│    │              ▲ indexes ──────── 4g  HNSW (vector, relaxed iterative scan on every pooled connection) + GIN
+│    └── conversations ────────────── 4h
+│         └── messages ────────────────── status, model, document_ids
+│              └── message_citations ──► chunks   (quote + position [n])
+│   4i  npm run migrate + npm run verify:db (one check per condition)
+│
+├── Auth (src/auth)
+│   ├── Step 5   Google sign-in only: POST /auth/google, POST /auth/logout, GET /auth/me
+│   │            JWT in httpOnly cookie, requireAuth; JWT_SECRET ≥ 32 chars, never "change-me"
+│   └── Step 6   Next.js /login + /signup (Google button), AuthGuard on (app) routes, api.ts with credentials
+│
+├── Documents (src/documents, src/ingest, src/jobs)
+│   ├── Step 7   POST /documents, POST /documents/:id/versions: multer 25 MB, type from first bytes,
+│   │            uploads/{userId}/{documentId}/{versionId}.{ext}, job queued in the same transaction
+│   ├── Step 8   pg-boss job: parse (PDF: Gemini 10 pages/request, unpdf fallback; DOCX: mammoth)
+│   │            → chunk (tables whole, continued headers repeated) → embed → summary + warnings
+│   │            → activate in one transaction; orphan sweep guarded by app_instance
+│   ├── Step 9   documents page (/): list, status polling, new version, failed reason, summary, warnings
+│   └── Step 10  DELETE /documents/:id: old answers → "Source deleted" → cascade → folder removed → sweep
+│
+├── Asking questions (src/search, src/chat)
+│   ├── Step 11  searchChunks: vector + strict full-text + key-terms, one shared filter, RRF (k = 60, top 8)
+│   ├── Step 12  /conversations: Gate 1 refuse if weak → Gate 2 fenced prompt (c1…c8) → Gemini JSON
+│   │            → Gate 3 citation check (ref + quote) → SSE progress, one final checked answer
+│   └── Step 13  /chat: conversation list, document picker, [n] markers → citation panel
+│
+└── Proving it
+    ├── Step 14  all six conditions checked in the running app (docs/verification/, README)
+    ├── Step 15  docker compose up --build: db + backend (migrate, then serve) + frontend
+    └── Step 16  README submission sections + docs/prompts.md
+```
+
 ## Setup
 
 > docker-compose.yml with only the db service (pgvector/pgvector image + volume). Done when: docker compose up db runs and CREATE EXTENSION vector; works in psql.
