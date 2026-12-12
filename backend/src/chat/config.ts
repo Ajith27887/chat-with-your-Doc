@@ -17,3 +17,12 @@ export const RATE_LIMIT = { max: 20, windowMs: 60_000 };
 // A citation's quote must be at least this long (after normalizing), so a
 // quote like "the" can't pass as evidence.
 export const MIN_QUOTE_CHARS = 8;
+
+// Time limits for one question, so a slow or rate-limited model can't keep
+// the user waiting. The frontend gives up after 90 s, so the server must
+// finish (answer, refusal or error) well before that.
+export const CHAT_DEADLINE_MS = 75_000;
+// One answer-model request; the SDK aborts it after this.
+export const MODEL_TIMEOUT_MS = 25_000;
+// The longest wait before the one retry after a per-minute 429.
+export const RATE_RETRY_MAX_WAIT_MS = 5_000;

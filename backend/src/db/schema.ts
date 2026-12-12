@@ -258,6 +258,9 @@ export const messages = pgTable(
     // The model that wrote an assistant reply. Null for user messages and for
     // refusals made before any model was called.
     model: text("model"),
+    // User messages only: the documents the question was limited to (Step
+    // 13e). Null means all of the user's documents.
+    documentIds: uuid("document_ids").array(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

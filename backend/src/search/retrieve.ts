@@ -2,7 +2,8 @@ import { sql } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { formatQueryForEmbedding } from "../embeddings/config.js";
 import { HttpError } from "../errors.js";
-import { geminiEmbedder } from "../ingest/embed.js";
+import { aiQuotaError, classifyGeminiError } from "../gemini-errors.js";
+import { geminiQuestionEmbedder } from "../ingest/embed.js";
 import type { Embedder } from "../ingest/types.js";
 import { searchableChunksFilter, validateDocumentIds } from "./filter.js";
 import { ftsSearch, keyTermSearch } from "./fts-search.js";
@@ -56,6 +57,9 @@ export type SearchResponse = {
   bestSimilarity: number | null;
   // The key terms taken from the question.
   keyTerms: string[];
+  // How long the question's embedding and the database searches took, for
+  // the per-question timing log. Absent when nothing was searched.
+  timings?: { embedMs: number; searchMs: number };
 };
 
 export type SearchOptions = {
@@ -79,7 +83,7 @@ export async function searchChunks(
   question: string,
   opts: SearchOptions = {},
 ): Promise<SearchResponse> {
-  const { embedder = geminiEmbedder, executor = db } = opts;
+  const { embedder = geminiQuestionEmbedder, executor = db } = opts;
   const q = normalizeQuestion(question);
   const documentIds = opts.documentIds === undefined ? undefined : validateDocumentIds(opts.documentIds);
   const keyTerms = extractKeyTerms(q);
@@ -89,13 +93,24 @@ export async function searchChunks(
   // status, which the error handler would pass on: a 401 would look like
   // "not signed in" to the frontend. Log it and answer 503 instead.
   let queryEmbedding: number[] | undefined;
+  const embedStart = performance.now();
   try {
     [queryEmbedding] = await embedder([formatQueryForEmbedding(q)]);
   } catch (err) {
+    // A quota that's still exhausted after the embedder's one retry gets the
+    // same coded message as the chat model's quota.
+    const { kind } = classifyGeminiError(err);
+    if (kind !== "other") {
+      console.warn(`question embedding: ${kind} quota reached`);
+      throw aiQuotaError(kind);
+    }
     console.error("question embedding failed:", err);
     throw new HttpError(503, "Search is temporarily unavailable");
   }
   if (!queryEmbedding) throw new Error("embedder returned no vector for the question");
+  const embedMs = Math.round(performance.now() - embedStart);
+  const searchStart = performance.now();
+  const timings = () => ({ embedMs, searchMs: Math.round(performance.now() - searchStart) });
 
   const [vectorHits, ftsHits, keyTermHits] = await Promise.all([
     vectorSearch(userId, queryEmbedding, { documentIds, executor }),
@@ -114,7 +129,7 @@ export async function searchChunks(
     { topN: TOP_K },
   );
   const bestSimilarity = vectorHits.length > 0 ? 1 - vectorHits[0]!.distance : null;
-  if (merged.length === 0) return { results: [], bestSimilarity, keyTerms };
+  if (merged.length === 0) return { results: [], bestSimilarity, keyTerms, timings: timings() };
 
   // Citation details for the merged chunks, under the same filter again.
   const ids = merged.map((m) => m.id);
@@ -150,5 +165,5 @@ export async function searchChunks(
       rrfScore: m.score,
     });
   }
-  return { results, bestSimilarity, keyTerms };
+  return { results, bestSimilarity, keyTerms, timings: timings() };
 }

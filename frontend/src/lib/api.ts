@@ -118,3 +118,70 @@ export function uploadVersion(documentId: string, file: File): Promise<UploadRes
 export function deleteDocument(documentId: string): Promise<void> {
   return api(`/documents/${encodeURIComponent(documentId)}`, { method: "DELETE" });
 }
+
+// --- Chat ---
+
+export type Conversation = { id: string; title: string; createdAt: string };
+
+export type Citation = {
+  chunkId: string;
+  quote: string;
+  documentId: string;
+  documentTitle: string;
+  versionNumber: number;
+  pageStart: number | null;
+  pageEnd: number | null;
+};
+
+// The documents a question was limited to; null means all documents.
+export type SearchedIn = { id: string; title: string }[] | null;
+
+export type ChatMessage = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  // Assistant messages: "answered" or "not_found" (a refusal).
+  status: "answered" | "not_found" | null;
+  model: string | null;
+  createdAt: string;
+  // User messages only.
+  searchedIn?: SearchedIn;
+  citations: Citation[];
+};
+
+export type CitationSource = {
+  chunkId: string;
+  kind: "text" | "table";
+  content: string;
+  sectionTitle: string | null;
+  pageStart: number | null;
+  pageEnd: number | null;
+  documentId: string;
+  documentTitle: string;
+  versionNumber: number;
+  // False when a newer version now answers questions.
+  isActive: boolean;
+  activeVersionNumber: number | null;
+  warnings: DocumentWarning[];
+};
+
+export async function listConversations(): Promise<Conversation[]> {
+  return (await api<{ conversations: Conversation[] }>("/conversations")).conversations;
+}
+
+export function createConversation(): Promise<Conversation> {
+  return api("/conversations", { method: "POST", body: JSON.stringify({}) });
+}
+
+export function deleteConversation(id: string): Promise<void> {
+  return api(`/conversations/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function getMessages(conversationId: string): Promise<ChatMessage[]> {
+  return (await api<{ messages: ChatMessage[] }>(`/conversations/${encodeURIComponent(conversationId)}/messages`)).messages;
+}
+
+// The cited chunk, for the citation panel. 404 when the source was deleted.
+export function getCitation(chunkId: string): Promise<CitationSource> {
+  return api(`/conversations/citations/${encodeURIComponent(chunkId)}`);
+}

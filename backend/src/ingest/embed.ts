@@ -1,6 +1,7 @@
-import { ApiError, GoogleGenAI } from "@google/genai";
+import { GoogleGenAI } from "@google/genai";
 import { EMBEDDING_CONFIG, EMBEDDING_DIM, EMBEDDING_MODEL } from "../embeddings/config.js";
 import { env } from "../env.js";
+import { classifyGeminiError, retryAfterMs, statusOf } from "../gemini-errors.js";
 import type { Embedder } from "./types.js";
 
 // Embeds one batch of texts in one API call; returns one vector per text.
@@ -21,25 +22,10 @@ export type BatchOptions = {
 
 const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
 
-// The HTTP status of an API error, from @google/genai's ApiError or any error
-// carrying a numeric `status` (fakes in tests).
-function statusOf(err: unknown): number | undefined {
-  if (err instanceof ApiError) return err.status;
-  const status = (err as { status?: unknown } | null)?.status;
-  return typeof status === "number" ? status : undefined;
-}
-
-// How long the API asked us to wait: Gemini puts a RetryInfo "retryDelay"
-// (e.g. "30s") in a 429's error body; fakes may set `retryAfter` (seconds).
-function retryAfterMs(err: unknown): number | undefined {
-  const explicit = (err as { retryAfter?: unknown } | null)?.retryAfter;
-  if (typeof explicit === "number" && explicit >= 0) return explicit * 1000;
-  const m = /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/.exec(err instanceof Error ? err.message : "");
-  return m ? Number(m[1]) * 1000 : undefined;
-}
-
 export function isRetryable(err: unknown) {
   const status = statusOf(err);
+  // A used-up daily quota won't come back for hours: waiting only delays the failure.
+  if (classifyGeminiError(err).kind === "daily") return false;
   if (status !== undefined) return RETRYABLE_STATUS.has(status);
   // No status: a network failure (fetch TypeError, reset socket).
   return err instanceof TypeError || /ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up/i.test(String(err));
@@ -131,3 +117,7 @@ export const geminiBatchCall: BatchCall = async (batch) => {
 };
 
 export const geminiEmbedder: Embedder = createBatchedEmbedder(geminiBatchCall);
+
+// For a question someone is waiting on: one retry, after at most 5 s, instead
+// of the ingest embedder's five retries of up to a minute each.
+export const geminiQuestionEmbedder: Embedder = createBatchedEmbedder(geminiBatchCall, { retries: 1, maxDelayMs: 5_000 });

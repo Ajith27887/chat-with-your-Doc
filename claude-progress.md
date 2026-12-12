@@ -21,7 +21,12 @@ Read this file and `feature_list.json` at the start of each session. Add a new e
   - **Isolated tests.** Every `test:*` script runs in its own database, upload folder and queue prefix, so the tests are safe to run with the dev server up. `npm --prefix backend run test` runs all of them.
   - **Embeddings.** The embedder runs batches of 20 texts, 5 at a time, with retry and backoff.
   - **Parsing checks.** Warnings for instruction-like text and for scanned pages; chunks break at page boundaries; `parse_model` records what parsed each version.
-- **Migrations through `0015`** (`0013`: `app_instance`, `document_versions.parse_model`; `0014`: chat message status, model and citation quote; `0015`: citation position). `npm run migrate` also creates the `app_instance` row.
+- **Done:** Step 13, the chat UI at `/chat` and `/chat/[id]` (`frontend/src/components/chat/`). It has the conversation sidebar, SSE progress, answers with clickable `[n]` markers, the refusal card, the citation panel (`GET /conversations/citations/:chunkId`) and the document picker (13e, saved in `messages.document_ids`, migration `0016`). The 13f browser checks still waiting are listed in the session log.
+- **Done:** Gemini quota handling and per-task models.
+  - Answers use `GEMINI_CHAT_MODEL` (default `gemini-3.5-flash-lite`), about 1.5 s per question.
+  - PDF reading and summaries use `GEMINI_PARSE_MODEL` (`GEMINI_MODEL`, then `gemini-3.8-flash`).
+  - A used-up daily quota fails at once with its own message, and the server deadline is 75 s (README, "AI models and limits").
+- **Migrations through `0016`** (`0013`: `app_instance`, `document_versions.parse_model`; `0014`: chat message status, model and citation quote; `0015`: citation position). `npm run migrate` also creates the `app_instance` row.
 - **Done:** Step 9, the documents UI: `GET /documents` (each document's active and newest version, with warnings tagged `important` by `src/documents/warnings.ts`) and the list on `/` (`frontend/src/components/documents/`). It has upload, "Upload new version", polling every 3 s only while something is processing, failed versions with their reason, and the summary and warnings. 
 - **Done:** Step 10, delete: `DELETE /documents/:id` → 204. One transaction locks the document, rewrites the assistant messages that cite its chunks to "Source deleted", then deletes the document (the cascade removes versions, chunks and citations). After the commit, the document's folder is removed and an orphan sweep is queued. The list rows have a Delete button with an inline confirm.
 - **Done:** Step 12, the chat API (`backend/src/chat/`, mounted at `/conversations`):
@@ -32,8 +37,8 @@ Read this file and `feature_list.json` at the start of each session. Add a new e
   - Known limitation (README): follow-up questions like "And Q4?" are often refused, because the search uses only the current question. The planned fix is to rewrite the follow-up into a standalone question with a small model call before searching. Not built.
   - `GEMINI_CHAT_MODEL` is optional and falls back to `GEMINI_MODEL`. The user confirmed that answers use the generation model; gemini-embedding-2 stays the embedding model.
 - **Next, in order:**
-  1. The SEC report: Gemini parsing, the search live check, and `chat:live` on it. Do this **before** Step 13, so the chat UI is tested on real table chunks and real answers. The tables requirement (condition 4) and the 0.6 threshold both depend on it, and every live check so far used the 3-page Northwind sample. It needs the SEC PDF from the user.
-  2. Step 13, the chat UI. It must handle `event: error` by showing "Something went wrong, please try again" and ending the progress state. Otherwise the page spins on "answering…" forever. It must also handle a plain 429/400/404 JSON response, which comes back before any stream opens.
+  1. The SEC report: Gemini parsing, the search live check, and `chat:live` on it, then a pass through the chat UI on real table chunks. The tables requirement (condition 4) and the 0.6 threshold both depend on it, and every live check so far used the 3-page Northwind sample. It needs the SEC PDF from the user.
+  2. The remaining 13f browser checks (see the Step 13 session entry): a second Google account opening the first account's conversation URL, and the signed-out redirect on `/chat`. Both need the user to sign in.
 - **Still open, in order:**
   1. Run Gemini parsing on the SEC report, so it has real table chunks (`ingest:live -- <file> --keep`).
   2. The SEC live check with the same question types, plus 2–3 off-topic questions, to confirm `MIN_SIMILARITY` (`search:live --user <id> --questions <file.json>`). Update the README table. Then run `chat:live -- --user <id> --questions <file.json>` on it (Step 12h's SEC questions).
@@ -56,6 +61,121 @@ npm run dev:frontend             # http://localhost:3000
 ---
 
 ## Session log
+
+### 2026-12-12 (Gemini quota, per-task models, faster answers)
+**Found** (with a per-question timing log, `ask timing: …`, now permanent in `chat/service.ts`):
+- Embedding takes about 0.5–0.9 s and search under 30 ms, so the minute was the answer model.
+- `gemini-3.8-flash` is on the free tier: 20 generate requests a day per model (`GenerateRequestsPerDayPerProjectPerModel-FreeTier`), now used up. PDF reading, summaries and answers all shared it.
+- `MINIMAL` thinking returns a 400 on that model; `LOW` was already set.
+- The SDK silently retried 429/5xx (3 attempts). The question embedder retried 5 times, following `retryDelay` and waiting up to 60 s each time, so a used-up quota could hang a question for minutes.
+- Measured on the three Northwind questions at `LOW`:
+  - `gemini-3.5-flash-lite`: 0.6–1.4 s, 0 thinking tokens, all citations valid, with markers;
+  - `gemini-3.1-flash-lite`: 0.8–3.9 s, some answers missing the marker;
+  - `gemini-3.7-flash`: its daily quota was also used up, so it couldn't be timed.
+
+**Changed**
+- **`src/gemini-errors.ts` (new):**
+  - `statusOf` and `retryAfterMs` moved here from `embed.ts`;
+  - `classifyGeminiError` → daily | minute | other, from the 429's `quotaId`;
+  - `AI_DAILY_LIMIT`, `AI_RATE_LIMITED`, and `aiQuotaError()`, an `HttpError` 429 with `code` `ai_daily_limit` or `ai_rate_limited`.
+- **`chat/answer-model.ts`:**
+  - its own client, with the SDK's retries off and a 25 s request timeout;
+  - `getStructuredAnswer(…, { deadline })`: a daily 429 fails at once, a per-minute 429 gets one retry after at most 5 s, and the invalid-JSON retry runs only if a whole request fits before the deadline.
+- **`chat/service.ts` / `config.ts`:** `CHAT_DEADLINE_MS` 75 s (`deps.deadlineMs`).
+- **`chat/routes.ts`:** `event: error` carries `code`.
+- **Frontend `chat-stream.ts`:** shows the message for each code, and the timeout is back to 90 s.
+- **Embedding:** a daily 429 is never retryable (ingest too). The question uses `geminiQuestionEmbedder` (1 retry, at most 5 s). A quota error on the question's embedding gets the same coded 429.
+- **Settings:**
+  - `env.ts`: `GEMINI_CHAT_MODEL` defaults to `gemini-3.5-flash-lite` (it no longer falls back to `GEMINI_MODEL`), and new `GEMINI_PARSE_MODEL` (falls back to `GEMINI_MODEL`, then `gemini-3.8-flash`);
+  - `ingest/gemini.ts`: `GENERATION_MODEL` → `PARSE_MODEL`, and a daily 429 is permanent (`ModelUnavailableError`), so PDF reading falls back to the text layer;
+  - `.env.example` is updated.
+- **README:** a new "AI models and limits" section (models, measurements, the 20-a-day free tier, both user messages, the retry and deadline policy, billing with a budget cap). The Chat section now points to it.
+
+**Checked**
+- `npm --prefix backend run typecheck`; `npm --prefix backend run test`: all 10 suites ALL PASS. `test:chat` adds:
+  - classification of daily, per-minute, no-quota-id and 503 errors;
+  - the embedder makes 1 call, not 6, on a daily 429;
+  - search returns 429 `ai_daily_limit`;
+  - the deadline blocks both the JSON retry and the per-minute retry;
+  - over HTTP: a daily quota → `ai_daily_limit` after 1 call with nothing saved; per-minute once → answered after 2 calls; twice → `ai_rate_limited`.
+- `npm --prefix frontend run lint`, `npx tsc --noEmit` and `npm run build` pass.
+- `chat:live` on the kept Northwind user with `gemini-3.5-flash-lite`: ALL PASS. Answers took 1.3–1.9 s end to end, refusals 0.5–0.7 s, and the injection check passed.
+- In Chrome:
+  - With `GEMINI_CHAT_MODEL=gemini-3.8-flash` on the command line, the daily-limit message showed within 4 s; the log shows 1 call in 547 ms.
+  - With `GEMINI_API_KEY=invalid` on the command line → "Something went wrong, please try again".
+  - The amber note shows in the citation panel for a memo with "Ignore previous instructions", and the answer wasn't changed. The memo and its conversation were deleted afterwards.
+  - `backend/.env` was never read or edited.
+
+**Open**
+- **The user's checks:** the second Google account and signed-out checks in a private window; the limits on AI Studio's rate-limit page; billing with a budget cap.
+- **`backend/.env`:** if it sets `GEMINI_CHAT_MODEL`, that overrides the new default. `chat:live` printed `gemini-3.5-flash-lite`, so it doesn't today.
+- **Parse quota:** the parse model (`gemini-3.8-flash`) is still out of daily quota until it resets, so new uploads get no summary and PDFs fall back to the text layer, without table layout. Setting `GEMINI_PARSE_MODEL` to another model would avoid that; it would need a check that its tables are still kept.
+- The test data and the Gate 3 decision from the last session are still open.
+
+### 2026-12-12 (Step 13: chat UI)
+**Changed**
+- **Backend**
+  - **Schema:** `messages.document_ids uuid[]` (nullable; null means all documents), migration `0016_sad_firelord.sql`, applied to the dev database. `ask()` saves the documentIds on the question. The final SSE event and `GET /:id/messages` return `searchedIn` (`{id, title}[]` or null; deleted documents are left out).
+  - **New `GET /conversations/citations/:chunkId`:** filtered by `user_id`. It returns the chunk text, kind, section, pages, document title, version number, `isActive`, `activeVersionNumber`, and the version's warnings through `classifyWarnings`. Another user's chunk or a deleted one is 404.
+  - The README endpoint table is updated.
+- **Frontend**
+  - `app/(app)/chat/layout.tsx` renders `ChatApp` inside Suspense. It stays mounted across `/chat` ↔ `/chat/[id]`, so a question asked at `/chat` keeps streaming after `router.replace` to the new conversation's URL. The pages render `null`.
+  - `(app)/layout.tsx` now wraps `AuthGuard` in Suspense, because `usePathname` on the dynamic `/chat/[id]` route fails the Cache Components prerender without it.
+  - The header has Documents and Chat links.
+  - `lib/chat-stream.ts`: fetch POST plus a hand-written SSE parser.
+    - 429 → "Too many questions, wait a moment"; 400 → the server message and the first zod issue; 404 → "Conversation not found"; 401 → login.
+    - `event: error`, a dropped connection, a stream with no final event, and the 120 s timeout → "Something went wrong, please try again".
+    - It resolves only with the server's `answer`/`refused` event.
+  - `components/chat/`:
+    - `chat-app` handles state. It creates the conversation lazily on the first question; the panel and error banner are scoped to their conversation.
+    - `conversation-list` has New chat and delete with an inline confirm.
+    - `message-view` renders answer text as React text nodes, with `[n]` as buttons, citation chips, the refusal card with tips, the "Source deleted" note and "Searched in: …".
+    - `citation-panel` shows the old-version label, "Source deleted" on a 404, and the amber note for important warnings. Every click re-reads the source.
+    - `chunk-text` renders markdown tables as `<table>` with the quoted row highlighted, and text with `<mark>`.
+    - `document-scope` is the 13e picker.
+  - `lib/highlight.ts` finds the quote the same way gate 3's `normalizeForMatch` does, character by character, mapped back to the original text.
+  - No `dangerouslySetInnerHTML` and no new dependencies.
+
+**Checked**
+- `npm --prefix backend run typecheck` passes. `npm --prefix backend run test`: all 10 suites ALL PASS. `test:chat` adds these checks:
+  - `searchedIn` is returned in the final event and read back, and `document_ids` is stored lower-cased;
+  - the citation endpoint returns the content and kind to the owner, 404 to B, 404 for a malformed id, and 401 with no cookie;
+  - an old version shows `isActive` false with `activeVersionNumber` 2, and its warnings are classified;
+  - a deleted source gives 404.
+- `npm --prefix frontend run lint`, `npx tsc --noEmit` and `npm run build` pass.
+- In Chrome, with the user's own account, the Northwind sample and a memo .txt uploaded for the test:
+  - **13a:**
+    - With no ready documents, the empty state links to `/`.
+    - The sidebar lists conversations, and the title updates after the first question.
+    - Delete with confirm works and goes to `/chat` when it's the open conversation.
+    - An unknown conversation id shows "Conversation not found".
+  - **13b:**
+    - Progress went searching → answering → checking, and Send was disabled while a question was in flight.
+    - After 20 questions through the API in a minute, the 21st in the UI showed "Too many questions, wait a moment", and the question stayed in the box.
+    - Stopping the backend mid-answer showed "Something went wrong, please try again", the progress cleared, and Send came back.
+  - **13c:**
+    - "North region revenue in Q3" was answered with [1] and [2] markers.
+    - "chocolate cake" showed the refusal card with the tips.
+  - **13d:**
+    - [1] opened page 2's table chunk as a `<table>` with the North row highlighted. [2] showed the page 1–2 text with the quoted sentence marked.
+    - After a reload, the citation order was unchanged.
+    - After uploading memo v2, the v1 citation said "From v1 — a newer version has been uploaded (v2 is current)".
+    - After deleting the memo, the answer showed "Source deleted", and re-opening its citation showed "Source deleted".
+  - **13e:** with only `xss-memo.txt` picked, the answer said "Searched in: xss-memo.txt".
+  - **XSS:** the memo containing `<img src=x onerror=alert(1)>` appeared literally in the answer and in the panel, highlighted. There was no alert, and the page had 0 `<img>` elements.
+  - **Bug found and fixed:** returning to a conversation created in the same session hung on "Loading…". Checked again by in-app clicks: ask at `/chat`, open another conversation, go back → the messages load.
+- **Not checked in the browser:**
+  - a second Google account opening the first account's `/chat/<id>` (the API side is `test:chat`'s B→404);
+  - the signed-out redirect on `/chat` (it uses the existing `AuthGuard`);
+  - the amber warning note (no document with an important warning in this account; the data side is in `test:chat`);
+  - a real `event: error` 503 from Gemini (it uses the same code path as the dropped connection);
+  - the 120 s client timeout.
+
+**Open**
+- **Timeout:** Gemini took about 60 s per answer here, so the client timeout is 120 s. If it fires, the UI says "Something went wrong", but the server may still finish and save the answer, which then shows after a reload. Should the server get its own deadline, or the UI say "still working"?
+- **Test data in the user's dev account:** "Northwind sample report.pdf" and the conversation `e7de4ee4-d67f-4cbd-b302-9d67b1be0b04`. The memo and the scratch conversations were deleted. Remove them before the demo if they aren't wanted.
+- Gate 3's partial-drop decision from Step 12 is still open.
+- `feature_list.json` is still `{"features": []}`, so no `passes` flag was flipped.
 
 ### 2026-12-12 (Step 12: chat API)
 **Changed**

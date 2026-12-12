@@ -9,7 +9,8 @@ import { validateDocumentIds } from "../search/filter.js";
 import { normalizeQuestion } from "../search/retrieve.js";
 import { DEFAULT_TITLE, RATE_LIMIT, TITLE_MAX_CHARS } from "./config.js";
 import { RateLimiter } from "./rate-limit.js";
-import { ask, type ChatDeps, defaultChatDeps } from "./service.js";
+import { classifyWarnings } from "../documents/warnings.js";
+import { ask, type ChatDeps, defaultChatDeps, documentTitles, searchedIn } from "./service.js";
 
 // Step 12a: conversations and questions. Every route needs a session, and
 // every lookup filters by user_id: someone else's conversation is a 404, the
@@ -55,6 +56,44 @@ export function createChatRouter(overrides: Partial<ChatDeps> = {}) {
 
   router.use(requireAuth);
 
+  // Step 13d: one cited chunk, for the citation panel. Filtered by user_id, so
+  // another user's chunk is a 404, the same as a deleted one. isActive says
+  // whether the cited version still answers questions; activeVersionNumber is
+  // the one that does now (null if none is ready).
+  router.get("/citations/:chunkId", async (req, res) => {
+    const userId = req.user!.id;
+    const id = req.params.chunkId;
+    if (!UUID.test(id)) throw new HttpError(404, "Source not found");
+    const [row] = (
+      await db.execute(sql`
+        SELECT c.id, c.kind, c.content, c.section_title, c.page_start, c.page_end,
+               v.version_number, v.is_active, v.warnings,
+               d.id AS document_id, d.title AS document_title,
+               (SELECT a.version_number FROM document_versions a
+                 WHERE a.document_id = d.id AND a.user_id = ${userId} AND a.is_active) AS active_version_number
+        FROM chunks c
+        JOIN document_versions v ON v.id = c.version_id AND v.user_id = c.user_id
+        JOIN documents d ON d.id = v.document_id AND d.user_id = c.user_id
+        WHERE c.id = ${id.toLowerCase()} AND c.user_id = ${userId}
+      `)
+    ).rows;
+    if (!row) throw new HttpError(404, "Source not found");
+    res.json({
+      chunkId: row.id,
+      kind: row.kind,
+      content: row.content,
+      sectionTitle: row.section_title,
+      pageStart: row.page_start,
+      pageEnd: row.page_end,
+      documentId: row.document_id,
+      documentTitle: row.document_title,
+      versionNumber: row.version_number,
+      isActive: row.is_active,
+      activeVersionNumber: row.active_version_number ?? null,
+      warnings: classifyWarnings((row.warnings as string[] | null) ?? []),
+    });
+  });
+
   router.post("/", async (req, res) => {
     const { title } = createBody.parse(req.body ?? {});
     const [conv] = await db
@@ -83,6 +122,7 @@ export function createChatRouter(overrides: Partial<ChatDeps> = {}) {
         content: messages.content,
         status: messages.status,
         model: messages.model,
+        documentIds: messages.documentIds,
         createdAt: messages.createdAt,
       })
       .from(messages)
@@ -122,7 +162,15 @@ export function createChatRouter(overrides: Partial<ChatDeps> = {}) {
       });
       byMessage.set(c.message_id as string, list);
     }
-    res.json({ messages: rows.map((m) => ({ ...m, citations: byMessage.get(m.id) ?? [] })) });
+    const titles = await documentTitles(userId, rows.flatMap((m) => m.documentIds ?? []));
+    res.json({
+      messages: rows.map(({ documentIds, ...m }) => ({
+        ...m,
+        // User messages: the documents the question was limited to (null = all).
+        ...(m.role === "user" ? { searchedIn: searchedIn(documentIds, titles) } : {}),
+        citations: byMessage.get(m.id) ?? [],
+      })),
+    });
   });
 
   // Ask a question. Everything that can be refused with a status code (rate
@@ -152,7 +200,9 @@ export function createChatRouter(overrides: Partial<ChatDeps> = {}) {
       send(result.message.status === "answered" ? "answer" : "refused", result);
     } catch (err) {
       if (err instanceof HttpError) {
-        send("error", { status: err.status, message: err.message });
+        // `code` (e.g. ai_daily_limit) lets the page show a specific message.
+        const code = (err.details as { code?: unknown } | undefined)?.code;
+        send("error", { status: err.status, message: err.message, ...(typeof code === "string" ? { code } : {}) });
       } else {
         console.error("ask failed:", err);
         send("error", { status: 500, message: "Internal server error" });

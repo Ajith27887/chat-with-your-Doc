@@ -33,7 +33,7 @@ const file = filePath ? await readFile(filePath) : sampleReportPdf();
 const name = filePath ? path.basename(filePath) : "Northwind sample report.pdf";
 
 console.log(`File: ${name} (${file.length} bytes)`);
-console.log(`GEMINI_API_KEY set: ${Boolean(env.GEMINI_API_KEY)}; model: ${env.GEMINI_MODEL}`);
+console.log(`GEMINI_API_KEY set: ${Boolean(env.GEMINI_API_KEY)}; parse model: ${env.GEMINI_PARSE_MODEL}`);
 
 const tag = randomUUID().slice(0, 8);
 const [user] = await db

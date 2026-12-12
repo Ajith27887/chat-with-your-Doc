@@ -14,7 +14,7 @@ import { ApiError } from "@google/genai";
 import { inArray, sql } from "drizzle-orm";
 import { createApp } from "../app.js";
 import { signSession } from "../auth/session.js";
-import type { AnswerModel } from "../chat/answer-model.js";
+import { type AnswerModel, getStructuredAnswer } from "../chat/answer-model.js";
 import { REFUSAL } from "../chat/config.js";
 import { shouldAnswer } from "../chat/gate1.js";
 import { checkCitations, normalizeForMatch, renumberMarkers } from "../chat/gate3.js";
@@ -26,7 +26,9 @@ import { EMBEDDING_DIM } from "../embeddings/config.js";
 import { env } from "../env.js";
 import { processVersion } from "../ingest/process-version.js";
 import { stopQueue } from "../jobs/queue.js";
-import type { SearchResponse, SearchResult } from "../search/retrieve.js";
+import { AI_DAILY_LIMIT, AI_RATE_LIMITED, classifyGeminiError } from "../gemini-errors.js";
+import { createBatchedEmbedder, isRetryable } from "../ingest/embed.js";
+import { searchChunks, type SearchResponse, type SearchResult } from "../search/retrieve.js";
 
 let failed = 0;
 function check(name: string, cond: boolean, detail = "") {
@@ -144,6 +146,20 @@ async function messageCount(convId: string) {
   return (await one(sql`select count(*)::int as n from messages where conversation_id = ${convId}`)).n as number;
 }
 
+// Gemini 429s shaped like the real ones (the QuotaFailure and RetryInfo
+// details in the message body).
+function quota429(quotaId: string, retryDelay: string) {
+  return new ApiError({
+    status: 429,
+    message: JSON.stringify({ error: { code: 429, message: "You exceeded your current quota", status: "RESOURCE_EXHAUSTED", details: [
+      { "@type": "type.googleapis.com/google.rpc.QuotaFailure", violations: [{ quotaMetric: "generativelanguage.googleapis.com/generate_content_free_tier_requests", quotaId, quotaValue: "20" }] },
+      { "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay },
+    ] } }),
+  });
+}
+const dailyQuota = () => quota429("GenerateRequestsPerDayPerProjectPerModel-FreeTier", "36491s");
+const minuteQuota = () => quota429("GenerateRequestsPerMinutePerProjectPerModel-FreeTier", "0s");
+
 // ---------- pure checks ----------
 {
   const r = { results: [{} as SearchResult], bestSimilarity: 0.5, keyTerms: [] };
@@ -163,6 +179,44 @@ async function messageCount(convId: string) {
     renumberMarkers("Revenue rose [c2]. Costs fell [c5]. Both [c2, c1].", new Map([["c2", 1], ["c1", 2]])) === "Revenue rose [1]. Costs fell. Both [1][2].",
     renumberMarkers("Revenue rose [c2]. Costs fell [c5]. Both [c2, c1].", new Map([["c2", 1], ["c1", 2]])));
   check("gate3: null reply → refusal", checkCitations(null, new Map()).answer === REFUSAL);
+}
+
+// Quota classification and the retry rules, without HTTP.
+{
+  check("classify: per-day quota → daily, with its retryDelay", JSON.stringify(classifyGeminiError(dailyQuota())) === JSON.stringify({ kind: "daily", retryAfterMs: 36491000 }));
+  check("classify: per-minute quota → minute", classifyGeminiError(minuteQuota()).kind === "minute");
+  check("classify: 429 without a quota id → minute", classifyGeminiError(new ApiError({ status: 429, message: "Resource exhausted" })).kind === "minute");
+  check("classify: 503 → other", classifyGeminiError(new ApiError({ status: 503, message: "overloaded" })).kind === "other");
+  check("embedder: a daily 429 isn't retryable, a per-minute one is", !isRetryable(dailyQuota()) && isRetryable(minuteQuota()));
+
+  let calls = 0;
+  const embedder = createBatchedEmbedder(async () => { calls++; throw dailyQuota(); }, { retries: 5, sleep: async () => {} });
+  await embedder(["x"]).catch(() => {});
+  check("embedder: a daily 429 is tried once, not 6 times", calls === 1, String(calls));
+
+  const quotaErr = await searchChunks(randomUUID(), "North Q3?", { embedder: async () => { throw dailyQuota(); } }).catch((e: unknown) => e);
+  check("search: a daily quota on the question's embedding → 429 ai_daily_limit",
+    quotaErr instanceof Error && (quotaErr as { status?: number }).status === 429 && (quotaErr as { details?: { code?: string } }).details?.code === "ai_daily_limit");
+
+  // The deadline: a retry is made only if a whole request still fits.
+  const seq = (...items: Scripted[]): AnswerModel => async () => {
+    const next = items.shift() ?? "";
+    if (next instanceof Error) throw next;
+    return { text: next, model: "fake-model" };
+  };
+  const t0 = 1_000_000;
+  let n = 0;
+  const counted = (m: AnswerModel): AnswerModel => async (...args) => { n++; return m(...args); };
+  n = 0;
+  let out = await getStructuredAnswer(counted(seq("not json", reply({ status: "not_found", answer: "", citations: [] }))), "s", "p", { deadline: t0 + 10_000, now: () => t0 });
+  check("deadline: no time left → no JSON retry, refused after 1 call", out.reply === null && n === 1, String(n));
+  n = 0;
+  const minuteErr = await getStructuredAnswer(counted(seq(minuteQuota(), "x")), "s", "p", { deadline: t0 + 10_000, now: () => t0, sleep: async () => {} }).catch((e: unknown) => e);
+  check("deadline: no time left → no per-minute retry, ai_rate_limited after 1 call",
+    (minuteErr as { details?: { code?: string } }).details?.code === "ai_rate_limited" && n === 1, String(n));
+  n = 0;
+  out = await getStructuredAnswer(counted(seq("not json", "still not")), "s", "p", { deadline: t0 + 120_000, now: () => t0 });
+  check("deadline: time left → the JSON retry is made (2 calls)", out.reply === null && n === 2, String(n));
 }
 
 // ---------- HTTP checks ----------
@@ -246,6 +300,24 @@ try {
   check("model error: no Gemini details reach the client", !r.text.includes("API key"));
   check("model error: nothing saved", (await messageCount(conv)) === before);
 
+  // Quota errors: a daily limit fails at once with its own message; a
+  // per-minute limit gets one retry (retryDelay 0s, so no wait here).
+  reset({ results: [north], bestSimilarity: 0.9 }, [dailyQuota()]);
+  r = await askQ(conv, a.cookie, "North Q3?");
+  check("daily quota → error event 429 with code ai_daily_limit and its message",
+    r.final?.event === "error" && r.final.data.status === 429 && r.final.data.code === "ai_daily_limit" && r.final.data.message === AI_DAILY_LIMIT, r.text);
+  check("daily quota: exactly 1 model call (no retry)", modelCalls === 1, String(modelCalls));
+  check("daily quota: nothing saved", (await messageCount(conv)) === before);
+  reset({ results: [north], bestSimilarity: 0.9 }, [minuteQuota(), reply(good)]);
+  r = await askQ(conv, a.cookie, "North Q3?");
+  check("per-minute quota once → retried, answered after 2 calls", r.final?.event === "answer" && modelCalls === 2, `${modelCalls} ${r.text.slice(-200)}`);
+  reset({ results: [north], bestSimilarity: 0.9 }, [minuteQuota(), minuteQuota(), reply(good)]);
+  const beforeMinute = await messageCount(conv);
+  r = await askQ(conv, a.cookie, "North Q3?");
+  check("per-minute quota twice → code ai_rate_limited after 2 calls",
+    r.final?.event === "error" && r.final.data.code === "ai_rate_limited" && r.final.data.message === AI_RATE_LIMITED && modelCalls === 2, `${modelCalls} ${r.text}`);
+  check("per-minute quota twice: nothing saved", (await messageCount(conv)) === beforeMinute);
+
   // 12e: Gate 3.
   reset({ results: [north, table], bestSimilarity: 0.9 }, [reply({
     status: "answered",
@@ -319,8 +391,48 @@ try {
   const { rows: pos } = await pool.query(`SELECT position FROM message_citations WHERE message_id = $1 ORDER BY position`, [reread.id]);
   check("two citations: positions 1 and 2 are stored", pos.map((p) => p.position).join(",") === "1,2");
 
+  // Step 13e: the documents a question was limited to are saved and read back.
+  reset({ results: [north], bestSimilarity: 0.9 }, [reply(good)]);
+  r = await askQ(conv, a.cookie, "North Q3 in the report only?", { documentIds: [doc.documentId.toUpperCase()] });
+  check("documentIds: the final event names the searched documents",
+    JSON.stringify(r.final?.data.searchedIn) === JSON.stringify([{ id: doc.documentId, title: "Northwind report" }]), JSON.stringify(r.final?.data.searchedIn));
+  const scoped = ((await call("GET", `/conversations/${conv}/messages`, a.cookie)).json.messages as any[]).at(-2);
+  check("documentIds: read back on the user message",
+    scoped.role === "user" && JSON.stringify(scoped.searchedIn) === JSON.stringify([{ id: doc.documentId, title: "Northwind report" }]), JSON.stringify(scoped));
+  const { rows: savedIds } = await pool.query(`SELECT document_ids FROM messages WHERE id = $1`, [scoped.id]);
+  check("documentIds: stored lower-cased in messages.document_ids", savedIds[0]?.document_ids?.join(",") === doc.documentId);
+  const allDocs = ((await call("GET", `/conversations/${conv}/messages`, a.cookie)).json.messages as any[]).find((m) => m.role === "user");
+  check("no documentIds: searchedIn is null (all documents)", allDocs.searchedIn === null, JSON.stringify(allDocs));
+  check("assistant messages carry no searchedIn", !("searchedIn" in reread));
+
+  // Step 13d: the citation panel's chunk endpoint.
+  const cite = await call("GET", `/conversations/citations/${table.chunkId}`, a.cookie);
+  check("citation: owner gets the chunk text, kind and version",
+    cite.status === 200 && cite.json.content === TABLE && cite.json.kind === "table" && cite.json.versionNumber === 1 &&
+      cite.json.isActive === true && cite.json.activeVersionNumber === 1 && cite.json.documentTitle === "Northwind report" && cite.json.pageStart === 2,
+    cite.text);
+  check("citation: B gets 404 for A's chunk", (await call("GET", `/conversations/citations/${table.chunkId}`, b.cookie)).status === 404);
+  check("citation: malformed id → 404", (await call("GET", "/conversations/citations/nope", a.cookie)).status === 404);
+  check("citation: no cookie → 401", (await fetch(`${base}/conversations/citations/${table.chunkId}`)).status === 401);
+  // A newer version takes over; the cited v1 (with an important warning) is now old.
+  await pool.query(
+    `UPDATE document_versions SET is_active = false, warnings = '["Page 3 reads like instructions to an AI", "minor note"]'::jsonb WHERE document_id = $1`,
+    [doc.documentId],
+  );
+  await pool.query(
+    `INSERT INTO document_versions (document_id, user_id, version_number, file_path, mime_type, content_sha256, status, is_active)
+     VALUES ($1, $2, 2, 'test', 'application/pdf', $3, 'ready', true)`,
+    [doc.documentId, a.id, `${tag}ff`.padEnd(64, "0")],
+  );
+  const old = await call("GET", `/conversations/citations/${north.chunkId}`, a.cookie);
+  check("citation: an old version is marked inactive, with the active version number",
+    old.json.isActive === false && old.json.versionNumber === 1 && old.json.activeVersionNumber === 2, old.text);
+  check("citation: warnings are classified (important first one only)",
+    JSON.stringify(old.json.warnings) === JSON.stringify([{ text: "Page 3 reads like instructions to an AI", important: true }, { text: "minor note", important: false }]), old.text);
+
   // Step 10 still works: deleting the cited document.
   check("DELETE the cited document → 204", (await call("DELETE", `/documents/${doc.documentId}`, a.cookie)).status === 204);
+  check("citation: a deleted source → 404", (await call("GET", `/conversations/citations/${north.chunkId}`, a.cookie)).status === 404);
   const afterDelete = ((await call("GET", `/conversations/${conv}/messages`, a.cookie)).json.messages as any[]);
   const cited = afterDelete.filter((m) => m.role === "assistant" && m.status === "answered");
   check("cited answers now say Source deleted, with no citations", cited.length > 0 && cited.every((m) => m.content === SOURCE_DELETED && m.citations.length === 0));

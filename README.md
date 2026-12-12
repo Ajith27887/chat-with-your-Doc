@@ -57,9 +57,10 @@ The threshold is not used alone. The answer step combines it with a strict full-
 | --- | --- |
 | `POST /conversations` | Creates a conversation. The first question becomes its title. |
 | `GET /conversations` | Lists your conversations, newest first. |
-| `GET /conversations/:id/messages` | Returns the messages in order, each answer with its citations (quote, document, version, pages). |
+| `GET /conversations/:id/messages` | Returns the messages in order, each answer with its citations (quote, document, version, pages). Each question carries `searchedIn`: the documents it was limited to, or `null` for all. |
 | `POST /conversations/:id/messages` | Asks `{ question, documentIds? }`, streamed as Server-Sent Events (see below). |
 | `DELETE /conversations/:id` | Deletes it with its messages and citations. |
+| `GET /conversations/citations/:chunkId` | Returns one cited chunk for the citation panel: its text, kind (text or table), pages, version, whether that version is still active, and the version's warnings. Another user's chunk, or a deleted one, returns 404. |
 
 Asking is limited to 20 questions a minute per user, so one account can't run up the AI bill. The limit is in memory, so it applies per server process.
 
@@ -90,7 +91,7 @@ event: answer     data: {"userMessageId":"…","message":{"content":"… [1]","s
 
 A refusal ends with `event: refused`. The trade-off is a short wait (a few seconds) in place of text that might be retracted.
 
-Rate limits, bad input and unknown conversations are rejected before the stream opens, with normal 429/400/404 responses. A failure after the stream has opened, for example Gemini being unavailable, can't change the HTTP status any more. It arrives as `event: error` with `{"status":503,"message":"Chat is temporarily unavailable"}`, the details go only to the server log, and nothing is saved, so the question can simply be asked again.
+Rate limits, bad input and unknown conversations are rejected before the stream opens, with normal 429/400/404 responses. A failure after the stream has opened, for example Gemini being unavailable, can't change the HTTP status any more. It arrives as `event: error` with `{"status":503,"message":"Chat is temporarily unavailable"}`, the details go only to the server log, and nothing is saved, so the question can simply be asked again. When Gemini's quota stops a question, the error event carries a `code` (`ai_daily_limit` or `ai_rate_limited`) and the page shows a specific message; see "AI models and limits".
 
 ### Known limitation: follow-up questions
 
@@ -100,6 +101,44 @@ The planned fix is to rewrite the follow-up into a standalone question before se
 
 ### Model and checks
 
-- **Model:** `GEMINI_CHAT_MODEL`. If it's unset, answers use `GEMINI_MODEL`. Questions are embedded with gemini-embedding-2, as in retrieval.
+- **Model:** `GEMINI_CHAT_MODEL` (default `gemini-3.5-flash-lite`). Questions are embedded with gemini-embedding-2, as in retrieval. See "AI models and limits".
 - **`npm run test:chat`:** uses a fake search and a fake model, and checks every gate, the SSE events, privacy, the rate limit, what is saved, and delete. It includes a check that a deleted document leaves nothing behind: a unique phrase is uploaded, quoted in a cited answer, and the document is deleted. The phrase must then be in no text column of the database (answers, citation quotes, chunks, summaries, the job tables) and in no uploaded file.
 - **`npm run chat:live -- --user <id>`:** asks real questions against kept documents and checks the injection defense.
+
+## AI models and limits
+
+Everything runs on one Google AI Studio key, `GEMINI_API_KEY`, with one model per task. Each model has its own free-tier quota, so splitting the work spreads the load:
+
+| Task | Setting | Default |
+| --- | --- | --- |
+| Embedding chunks and questions | fixed (`src/embeddings/config.ts`) | `gemini-embedding-2` |
+| Answering chat questions | `GEMINI_CHAT_MODEL` | `gemini-3.5-flash-lite` |
+| Reading PDFs and writing summaries | `GEMINI_PARSE_MODEL` (older name `GEMINI_MODEL` still works) | `gemini-3.8-flash` |
+
+### Why a Flash-Lite model answers
+
+Answers used to take about a minute. A timing log (`ask timing: …`, one line per question in the server log) showed that embedding and search take under a second, so the time was in the answer model. The same three Northwind questions, the same prompt and the same JSON schema, with `thinkingLevel: LOW`:
+
+| Model | Per answer | Thinking tokens | Citations valid |
+| --- | --- | --- | --- |
+| `gemini-3.8-flash` | about 60 s (Step 13 browser checks) | — | yes |
+| `gemini-3.5-flash-lite` | 0.6–1.4 s | 0 | 3 of 3, each with its `[1]` marker |
+| `gemini-3.1-flash-lite` | 0.8–3.9 s | about 100 | 3 of 3, but some answers left out the marker |
+
+With `gemini-3.5-flash-lite`, `chat:live` answers each question in 1.3–1.9 s end to end, and every check passes, including the injection check. `LOW` is the lowest thinking level `gemini-3.8-flash` accepts (`MINIMAL` returns a 400).
+
+### Free-tier limits
+
+On the free tier, Google limited each generation model to **20 requests a day per project** (from the `quotaValue` in its 429 responses). That's about 20 answers a day, and PDF reading and summaries count against the parse model's own 20. The limits that apply to your project are listed on AI Studio's rate-limit page.
+
+When a limit stops a question, the page says so, so it isn't mistaken for a bug:
+
+- **Daily limit reached:** "The AI provider's daily limit has been reached. Try again later or use an API key with higher limits." This happens at once, with no retry, since a daily quota won't reset for hours.
+- **Per-minute limit:** one retry after at most 5 s. If that's limited too: "The AI provider is rate-limiting requests right now. Wait a minute and try again."
+
+A question can't take longer than 75 s on the server (`CHAT_DEADLINE_MS`). The SDK's own automatic retries are off for answers. Each model request is cut off after 25 s, and a retry (for invalid JSON or a per-minute limit) is made only if a whole request still fits before the deadline. The question's embedding gets one retry of at most 5 s, and a daily quota is never retried, for questions or for ingestion. The page gives up after 90 s, so it always hears from the server first. A used-up daily quota while reading a PDF falls back to the PDF's text layer; a summary that fails leaves the document ready with a "No summary" note.
+
+### Billing
+
+Turning on billing in Google AI Studio moves the project off these small limits. On the paid tier, Google also doesn't use the prompts and responses to improve its products. Set a budget alert or spending cap first, so a bug can't cost much; testing this project uses very little.
+

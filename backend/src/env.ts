@@ -18,10 +18,17 @@ const schema = z.object({
   // embeddings. Optional so the server starts without it; processing a
   // document fails with a clear reason until it's set.
   GEMINI_API_KEY: z.string().optional(),
-  // The Gemini model that reads PDFs and writes summaries.
-  GEMINI_MODEL: z.string().min(1).default("gemini-3.8-flash"),
-  // The Gemini model that answers chat questions (Step 12). Unset: GEMINI_MODEL.
-  GEMINI_CHAT_MODEL: z.string().min(1).optional(),
+  // One model per task, so each task uses its own free-tier daily quota (see
+  // README, "AI models and limits").
+  // The model that reads PDFs and writes summaries. Unset: GEMINI_MODEL, then
+  // gemini-3.8-flash.
+  GEMINI_PARSE_MODEL: z.string().min(1).optional(),
+  // The model that answers chat questions. A Flash-Lite model: it answered
+  // the sample questions in 0.6–1.4 s with valid citations, where Flash took
+  // about a minute (README, "AI models and limits").
+  GEMINI_CHAT_MODEL: z.string().min(1).default("gemini-3.5-flash-lite"),
+  // Older name for the parse model, still read when GEMINI_PARSE_MODEL is unset.
+  GEMINI_MODEL: z.string().min(1).optional(),
   // Prepended to every pg-boss queue name. The test launcher sets it so test
   // jobs can never be picked up by a dev worker.
   QUEUE_PREFIX: z.string().regex(/^[a-z0-9-]*$/).default(""),
@@ -44,4 +51,7 @@ if (!parsed.success) {
   process.exit(1);
 }
 
-export const env = parsed.data;
+export const env = {
+  ...parsed.data,
+  GEMINI_PARSE_MODEL: parsed.data.GEMINI_PARSE_MODEL ?? parsed.data.GEMINI_MODEL ?? "gemini-3.8-flash",
+};

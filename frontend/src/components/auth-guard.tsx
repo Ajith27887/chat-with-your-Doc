@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, use, useEffect, useState, type ReactNode } from "react";
 import { getMe, logout, type User } from "@/lib/api";
@@ -41,7 +42,22 @@ export function AuthGuard({ children }: { children: ReactNode }) {
   return (
     <SessionContext value={session}>
       <header className="flex items-center justify-between border-b border-zinc-200 px-6 py-3 dark:border-zinc-800">
-        <span className="font-semibold">Chat with your docs</span>
+        <div className="flex items-center gap-6">
+          <span className="font-semibold">Chat with your docs</span>
+          {session.status === "signed-in" && (
+            <nav className="flex gap-4 text-sm">
+              <Link href="/" className={pathname === "/" ? "font-medium" : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"}>
+                Documents
+              </Link>
+              <Link
+                href="/chat"
+                className={pathname.startsWith("/chat") ? "font-medium" : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"}
+              >
+                Chat
+              </Link>
+            </nav>
+          )}
+        </div>
         {session.status === "signed-in" && (
           <div className="flex items-center gap-4 text-sm">
             <span className="text-zinc-600 dark:text-zinc-400">{session.user.email}</span>

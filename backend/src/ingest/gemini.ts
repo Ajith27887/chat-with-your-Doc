@@ -1,10 +1,11 @@
 import { ApiError, FinishReason, GoogleGenAI, ThinkingLevel, type GenerateContentResponse } from "@google/genai";
 import { env } from "../env.js";
+import { classifyGeminiError } from "../gemini-errors.js";
 import { ModelUnavailableError, type PdfLlmParser, type Summarizer } from "./types.js";
 
-// Gemini reads the PDFs and writes the summaries, on the same GEMINI_API_KEY
-// as the embeddings.
-export const GENERATION_MODEL = env.GEMINI_MODEL;
+// Gemini reads the PDFs and writes the summaries (GEMINI_PARSE_MODEL), on the
+// same GEMINI_API_KEY as the embeddings and the chat model.
+export const PARSE_MODEL = env.GEMINI_PARSE_MODEL;
 
 let client: GoogleGenAI | null = null;
 // The one shared Gemini client (also used by the chat answer model).
@@ -28,9 +29,13 @@ Rules:
 
 // 4xx errors other than 429 won't go away on a retry (bad key, no quota
 // granted, an invalid request), so the caller stops calling for this file.
+// A used-up daily quota counts as permanent too: it won't reset for hours.
 function permanent(err: unknown): never {
   if (err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 429) {
     throw new ModelUnavailableError(err.message);
+  }
+  if (classifyGeminiError(err).kind === "daily") {
+    throw new ModelUnavailableError(`daily quota reached for ${PARSE_MODEL}`);
   }
   throw err;
 }
@@ -58,7 +63,7 @@ export const geminiPdfParser: PdfLlmParser = async (pdfBase64, range) =>
 // so Gemini's implicit cache can reuse it across batches.
 async function transcribe(pdfBase64: string, { from, to, totalPages }: { from: number; to: number; totalPages: number }) {
   const res = await gemini().models.generateContent({
-    model: GENERATION_MODEL,
+    model: PARSE_MODEL,
     contents: [
       {
         role: "user",
@@ -80,7 +85,7 @@ async function transcribe(pdfBase64: string, { from, to, totalPages }: { from: n
   // used for it instead.
   if (maxTokens && pages.size > 0) pages.delete(Math.max(...pages.keys()));
   // Gemini has no fallback model, so the served model is the requested one.
-  return { pages, model: GENERATION_MODEL, requestedModel: GENERATION_MODEL };
+  return { pages, model: PARSE_MODEL, requestedModel: PARSE_MODEL };
 }
 
 // Splits the model's output at <<<PAGE n>>> markers. Markers outside the
@@ -103,7 +108,7 @@ const SUMMARY_SYSTEM = `You write a short summary of a document for a document l
 
 export const geminiSummarizer: Summarizer = async (title, markdown) => {
   const res = await gemini().models.generateContent({
-    model: GENERATION_MODEL,
+    model: PARSE_MODEL,
     contents: `Title: ${title}\n\n<document>\n${markdown.slice(0, 40_000)}\n</document>`,
     config: {
       systemInstruction: SUMMARY_SYSTEM,
