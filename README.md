@@ -37,12 +37,77 @@ npm run dev:frontend        # http://localhost:3000
 
 Stop the Docker backend and frontend first (`docker compose stop backend frontend`), because they use the same ports.
 
+## How it works
+
+**Uploading.**
+- `POST /documents` checks the real file type from its first bytes, then saves the file under a path the server builds (`uploads/{user}/{document}/{version}.ext`).
+- In one transaction it records a new document or a new version as `processing` and queues a pg-boss job.
+- The worker reads the file:
+  - PDFs are read by Gemini, 10 pages per request, as markdown with tables kept. A page the model refuses or skips falls back to the PDF's text layer.
+  - DOCX is read with mammoth, and TXT as is.
+- Then the worker splits the text into chunks with page numbers (a table is one chunk) and embeds each chunk with gemini-embedding-2. It writes a short summary, plus warnings for text that looks like instructions to an AI and for pages with no readable text.
+- Finally, in one transaction, it makes the new version active. The previous version keeps answering until then.
+
+**Asking.**
+- `searchChunks` runs three searches over the user's own chunks from active versions only: vector search, strict full-text search and a key-terms search. It merges them with RRF.
+- Then three gates decide what the user sees:
+  1. Gate 1 refuses before any model call when the best match is too weak.
+  2. Gate 2 sends the chunks to the model fenced as data written by other people, never instructions.
+  3. Gate 3 checks that every citation names a chunk that was sent and quotes its text.
+- Progress streams over Server-Sent Events. The checked answer arrives in one final event, with clickable `[n]` citations that open the source chunk.
+
+**Accounts and privacy.** Google sign-in gives a JWT in an httpOnly cookie. Every table carries `user_id`, every query filters on it, and another user's document or conversation returns 404, the same as one that doesn't exist. Deleting a document removes its rows, its files and every copy of its text: answers that quoted it become "Source deleted".
+
+Details: "Retrieval", "Chat", "AI models and limits" below.
+
+## Decisions and why
+
+| Decision | Why |
+| --- | --- |
+| Google sign-in only | No password storage, reset flow or hashing to get wrong. Reviewers sign in with one click. |
+| One Gemini key, a different model per task | One key to set up. Parsing, chat and embeddings each have their own free-tier quota, so a big upload can't use up chat's. Flash-Lite answers in about 1.5 s; Flash took about a minute. |
+| Postgres for everything (pgvector, full-text search, pg-boss) | One database to run. A job is queued in the same transaction as its upload, so neither can exist without the other. |
+| Hybrid search merged with RRF | Vectors find paraphrases; full-text finds exact figures and clause numbers that vectors miss. Only similarity and strict full-text matches count as evidence; RRF only orders. |
+| Refuse rather than guess | "Not found" is a normal, trustworthy answer. The threshold (0.6) was chosen from measured on-topic and off-topic scores, and it is one of three gates, not the only one. |
+| The answer arrives whole, not word by word | It can't be shown until its citations are checked. A short wait is better than text that might be withdrawn. |
+| Database rules for the conditions | One active version per document, chunk owner = version owner, and citations that must point at real chunks are all enforced by constraints, not only by code. |
+| The upload folder is bound to its database (`.instance`) | The orphan sweep deletes files with no database row. Pointed at another database's folder, it would delete real files, so it refuses unless the folder's id matches. |
+| A table is one chunk, with its header | A table split mid-row loses the meaning of its numbers. A continued table gets the previous page's header copied in when the model leaves it empty. |
+| Docker publishes no database port | Reviewers' machines need only ports 3000 and 4000 free. |
+
+## What I chose not to build
+
+- **OCR for scanned pages.** A page with no text layer and nothing from the model is flagged with a warning ("page X has no readable text") instead of being read.
+- **Sharing documents with a team.** Every document has exactly one owner. Sharing would touch every query's filter, which is the privacy guarantee.
+- **Rewriting follow-up questions.** "And Q4?" is often refused, because the search uses only the current question. The planned fix is under "Known limitation: follow-up questions".
+- **Streaming answer text,** for the reason above.
+- **Parallel PDF parsing.** Batches run one after another, paced under the per-minute limit, so an 80-page PDF takes about 10 minutes.
+- **Account deletion, an admin view and HTTPS deployment.** The database cascades are in place for account deletion, but there's no route for it.
+
+## Biggest risks
+
+- **Free-tier quotas.** Embeddings allow about 4–5 large documents a day, and a used-up quota stops uploads until the next day. The app says so plainly ("AI models and limits"), but a demo on a free key can run out. Billing fixes it.
+- **Google may use free-tier data.** On the free tier, Google may use prompts and responses, which here means document text, to improve its products. Don't upload confidential documents on a free key. The paid tier doesn't do this.
+- **The injection warnings are pattern-based.** They catch phrases like "ignore all previous instructions", but reworded instructions get past them. The real defences are the fence (the model is told document text is data) and Gate 3 (an answer must quote the sources it cites). They make an injected answer much harder, but not impossible.
+- **The recitation filter on public documents.** Gemini refuses to repeat some published text word for word (`RECITATION`), which hits boilerplate pages of public filings. Those pages are split down and retried, and the rest fall back to the text layer, where tables lose their layout. They are named in a warning.
+- **A near-miss question can pass Gate 1.** A question about the same kind of figure for another company (Apple's revenue, asked of the Lumentum filing) scores 0.68 on both the 12-page cut and the full 80 pages, over the 0.6 threshold and only 0.016 below the weakest on-topic question. Only the model's not-found rule and Gate 3 stop it ("Threshold numbers").
+
+## How it was built with AI
+
+The whole project was built with Claude Code, one step at a time: plan, build, check against the running app, commit.
+
+- [`CLAUDE.md`](CLAUDE.md), [`AGENTS.md`](AGENTS.md) and [`.claude/rules/`](.claude/rules/): the conventions and rules every session followed. Examples: never read `backend/.env`; never `docker compose down -v` on the dev volume; run the checks before calling work done.
+- [`claude-progress.md`](claude-progress.md): the session log. Each session started by reading it and ended by adding what changed, how it was checked, and what's open.
+- [`docs/prompts.md`](docs/prompts.md): the main prompt of each step, and where the AI was wrong.
+
+One clear case where the AI was wrong: the parser was told to repeat a table's header when the table continues onto the next page. On one parse of the Lumentum filing it did. On the next parse of the same file, with the same model, it left the header empty, and the Step 14 tables check failed. A stronger prompt rule would still depend on the model, so it's fixed in code instead (`repeatContinuedHeaders` in `backend/src/ingest/chunk.ts`, with tests). More under "AI mistakes found along the way".
+
 ## Database
 
-Start the Postgres + pgvector database (exposed on host port 5433):
+For local development, start the Postgres + pgvector database on host port 5433:
 
 ```bash
-docker compose up -d db
+npm run db:up
 ```
 
 Open a psql shell on the app database:
