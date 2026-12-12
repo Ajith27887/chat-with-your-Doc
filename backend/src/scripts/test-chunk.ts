@@ -104,6 +104,36 @@ console.log("Tables");
   check("…each within the target size", big.every((c) => c.content.length <= CHUNK_TARGET_CHARS));
 }
 
+console.log("Continued tables (empty header from the model)");
+{
+  // The shape gemini-3.1-flash-lite returned for the SEC filing's cash-flow
+  // statement, which runs from page 4 onto page 5.
+  const named = "| | Three Months Ended September 26, 2026 | Three Months Ended September 27, 2025 |";
+  const page4 = `# Cash flows\n\n${named}\n|:---|:---|:---|\n| Net income | $ 360.3 | $ 4.2 |\n\nSee accompanying Notes.`;
+  const page5 = "Statements of cash flows (continued)\n\n| | | |\n| :--- | :--- | :--- |\n| Cash paid for taxes, net | $ 88.3 | $ 3.2 |";
+  const tables = (pages: { page: number | null; markdown: string }[]) => chunkPages(pages).filter((c) => c.kind === "table");
+
+  const cont = tables([{ page: 4, markdown: page4 }, { page: 5, markdown: page5 }]);
+  check("an empty header on the next page's first table gets the previous table's header", cont[1]?.content.split("\n")[0] === named, cont[1]?.content ?? "");
+  check("…keeping its own separator and rows", cont[1]?.content.split("\n").slice(1).join("\n") === "| :--- | :--- | :--- |\n| Cash paid for taxes, net | $ 88.3 | $ 3.2 |");
+  check("…and the page-4 table is unchanged", cont[0]?.content.startsWith(`${named}\n|:---|:---|:---|\n| Net income`) === true);
+
+  const otherCols = tables([{ page: 4, markdown: page4 }, { page: 5, markdown: "| | | | |\n| --- | --- | --- | --- |\n| A | 1 | 2 | 3 |" }]);
+  check("not copied when the column count differs", otherCols[1]?.content.startsWith("| | | | |") === true, otherCols[1]?.content ?? "");
+
+  const gap = tables([{ page: 4, markdown: page4 }, { page: 6, markdown: page5 }]);
+  check("not copied across a skipped page", gap[1]?.content.startsWith("| | | |") === true);
+
+  const secondOnPage = tables([{ page: 4, markdown: page4 }, { page: 5, markdown: `| X | Y | Z |\n| --- | --- | --- |\n| a | b | c |\n\nText.\n\n${page5}` }]);
+  check("not copied into a table that isn't the first on its page", secondOnPage[2]?.content.startsWith("| | | |") === true, secondOnPage.map((c) => c.content.split("\n")[0]).join(" / "));
+
+  const emptyPrev = tables([{ page: 4, markdown: "| | | |\n| --- | --- | --- |\n| a | 1 | 2 |" }, { page: 5, markdown: page5 }]);
+  check("not copied from a previous table whose header is empty too", emptyPrev[1]?.content.startsWith("| | | |") === true);
+
+  const named5 = tables([{ page: 4, markdown: page4 }, { page: 5, markdown: "| Item | 2026 | 2025 |\n| --- | --- | --- |\n| Taxes | 88.3 | 3.2 |" }]);
+  check("a named header on the next page is left alone", named5[1]?.content.startsWith("| Item | 2026 | 2025 |") === true);
+}
+
 console.log("Section titles");
 {
   const chunks = chunkPages([

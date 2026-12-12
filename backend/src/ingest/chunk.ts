@@ -87,6 +87,41 @@ function splitLong(text: string): string[] {
   return out;
 }
 
+// The cells of one markdown table row: "| a | b |" → ["a", "b"].
+function cellsOf(row: string): string[] {
+  return row.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+}
+
+const isSeparatorRow = (row: string | undefined) => row !== undefined && cellsOf(row).every((c) => /^:?-{3,}:?$/.test(c));
+
+// A table that continues from the previous page sometimes comes back from the
+// model with an empty header row, even though PARSER_SYSTEM asks it to repeat
+// the header (it did on one parse of the SEC filing and not on the next). When
+// the first table on a page has a header of only empty cells, and the last
+// table on the page before has the same number of columns and a named header,
+// that header is copied in, so the continued rows keep their column names.
+function repeatContinuedHeaders(blocks: Block[]): Block[] {
+  let prevTable: Block | null = null;
+  return blocks.map((block) => {
+    if (block.kind !== "table") return block;
+    const prev = prevTable;
+    let out = block;
+    const lines = block.text.split("\n");
+    const header = lines[0]!;
+    const firstOnPage = prev === null || prev.page !== block.page;
+    const continuesPrev = prev !== null && block.page !== null && prev.page === block.page - 1;
+    if (firstOnPage && continuesPrev && isSeparatorRow(lines[1]) && cellsOf(header).every((c) => c === "")) {
+      const prevHeader = prev.text.split("\n")[0]!;
+      const named = cellsOf(prevHeader).some((c) => c !== "");
+      if (named && cellsOf(prevHeader).length === cellsOf(header).length) {
+        out = { ...block, text: [prevHeader, ...lines.slice(1)].join("\n") };
+      }
+    }
+    prevTable = out;
+    return out;
+  });
+}
+
 function pageRange(blocks: Block[]) {
   const pages = blocks.map((b) => b.page).filter((p): p is number => p !== null);
   if (pages.length === 0) return { pageStart: null, pageEnd: null };
@@ -120,13 +155,14 @@ function tableChunks(block: Block): Chunk[] {
 // Turns parsed pages into chunks in reading order. Text chunks are about
 // CHUNK_TARGET_CHARS long; each table becomes its own chunk(s).
 export function chunkPages(pages: ParsedPage[]): Chunk[] {
-  const blocks: Block[] = [];
+  const parsed: Block[] = [];
   let section: string | null = null;
   for (const page of pages) {
     const r = blocksOf(page, section);
-    blocks.push(...r.blocks);
+    parsed.push(...r.blocks);
     section = r.section;
   }
+  const blocks = repeatContinuedHeaders(parsed);
 
   const chunks: Chunk[] = [];
   let cur: Block[] = [];
