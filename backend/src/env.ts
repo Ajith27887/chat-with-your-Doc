@@ -16,10 +16,15 @@ const schema = z.object({
   DATABASE_URL: z.string().min(1),
   // Signs session cookies. "change-me" is the value published in
   // .env.example, so cookies signed with it could be forged by anyone.
+  // A short secret can be guessed, so require 32+ characters. The
+  // example-value check aborts first so "change-me" gets only its own message.
   JWT_SECRET: z
     .string()
-    .min(1)
-    .refine((v) => v !== "change-me", "JWT_SECRET is still the example value. Generate one with: openssl rand -hex 32"),
+    .refine((v) => v !== "change-me", {
+      message: "JWT_SECRET is still the example value. Generate one with: openssl rand -hex 32",
+      abort: true,
+    })
+    .min(32, "JWT_SECRET must be at least 32 characters. Generate one with: openssl rand -hex 32"),
   // OAuth client ID from Google Cloud. Optional so scripts and the dev server
   // start without it; POST /auth/google returns 503 until it is set.
   GOOGLE_CLIENT_ID: z.string().optional(),
