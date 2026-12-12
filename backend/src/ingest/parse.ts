@@ -1,9 +1,22 @@
 import mammoth from "mammoth";
 import { extractText } from "unpdf";
+import { classifyGeminiError } from "../gemini-errors.js";
 import { htmlToMarkdown } from "./html-to-markdown.js";
 import { ModelUnavailableError, type ParseResult, type PdfLlmParser } from "./types.js";
 
-export const PDF_BATCH_PAGES = 20;
+// Pages per model request. Small enough that one problem page sends little
+// to the retries, and an 80-page file is 8 requests.
+export const PDF_BATCH_PAGES = 10;
+// Extra model requests per document (splits, single-page retries and
+// rate-limit retries), on top of one per batch. Isolating one refused page in
+// a 10-page batch by halving takes 8 (two per level), so small files get 10;
+// larger ones get one per two pages.
+export function extraParseBudget(totalPages: number): number {
+  return Math.max(10, Math.ceil(totalPages / 2));
+}
+// Waits for a per-minute rate limit before retrying the same pages.
+const MAX_RATE_LIMIT_WAITS = 3;
+const MAX_RATE_LIMIT_WAIT_MS = 60_000;
 // The base64 PDF is sent inline in one request. Larger files use the text
 // layer; if Gemini rejects a request as too large, the text layer is used too.
 const MAX_LLM_BASE64_BYTES = 30 * 1024 * 1024;
@@ -20,9 +33,9 @@ export const MIME = {
 export async function parseFile(
   mimeType: string,
   buf: Buffer,
-  { pdfLlmParser }: { pdfLlmParser: PdfLlmParser | null },
+  { pdfLlmParser, sleep = realSleep }: { pdfLlmParser: PdfLlmParser | null; sleep?: (ms: number) => Promise<void> },
 ): Promise<ParseResult> {
-  if (mimeType === MIME.pdf) return parsePdf(buf, pdfLlmParser);
+  if (mimeType === MIME.pdf) return parsePdf(buf, pdfLlmParser, sleep);
   if (mimeType === MIME.docx) return parseDocx(buf);
   if (mimeType === MIME.txt) {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(buf).replace(/\r\n?/g, "\n");
@@ -52,7 +65,9 @@ function ranges(pages: number[]) {
   return out.join(", ");
 }
 
-async function parsePdf(buf: Buffer, llm: PdfLlmParser | null): Promise<ParseResult> {
+const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+async function parsePdf(buf: Buffer, llm: PdfLlmParser | null, sleep: (ms: number) => Promise<void>): Promise<ParseResult> {
   // Encode for the model before pdf.js sees the bytes, and give pdf.js its own
   // copy: it can detach the buffer it's handed.
   const base64 = buf.toString("base64");
@@ -69,23 +84,86 @@ async function parsePdf(buf: Buffer, llm: PdfLlmParser | null): Promise<ParseRes
   } else if (base64.length > MAX_LLM_BASE64_BYTES) {
     warnings.push("Parsed from the PDF's text layer: the file is too large to send to the model, so tables may have lost their layout.");
   } else {
-    for (let from = 1; from <= totalPages; from += PDF_BATCH_PAGES) {
-      const to = Math.min(totalPages, from + PDF_BATCH_PAGES - 1);
-      try {
-        const result = await llm(base64, { from, to, totalPages });
-        for (const [page, md] of result.pages) if (page >= 1 && page <= totalPages) fromLlm.set(page, md);
-        if (result.pages.size > 0) {
-          models.add(result.model);
-          if (result.model !== result.requestedModel) {
-            switched.push({ from, to, requested: result.requestedModel, served: result.model });
-          }
-        }
-        llmUsed = true;
-      } catch (err) {
-        console.error(`PDF pages ${from}–${to}: model transcription failed: ${err instanceof Error ? err.message : err}`);
-        // Later batches would fail the same way; use the text layer for them.
-        if (err instanceof ModelUnavailableError) break;
+    // One request per batch, plus a budget of extra requests. A refused batch
+    // is split in half, down to single pages, so one problem page doesn't
+    // send its whole batch to the text layer. A page the model skipped (or
+    // returned empty while the text layer has text) is retried once on its
+    // own. A per-minute rate limit is waited out, never split: it isn't a
+    // page problem. Only pages that still fail use the text layer.
+    let extra = extraParseBudget(totalPages);
+    let rateWaits = 0;
+    let stopped = false;
+    let budgetLogged = false;
+    const missing = (page: number) => {
+      const md = fromLlm.get(page);
+      return md === undefined || (md.trim() === "" && (textLayer[page - 1] ?? "").trim() !== "");
+    };
+    // Takes one request from the budget for a retry; false when it's spent.
+    const spend = () => {
+      if (extra > 0) {
+        extra--;
+        return true;
       }
+      if (!budgetLogged) {
+        console.warn(`PDF: the retry budget (${extraParseBudget(totalPages)} requests) is spent; failing pages use the text layer`);
+        budgetLogged = true;
+      }
+      return false;
+    };
+    const call = async (from: number, to: number): Promise<"ok" | "failed"> => {
+      for (;;) {
+        try {
+          const result = await llm(base64, { from, to, totalPages });
+          for (const [page, md] of result.pages) if (page >= from && page <= to) fromLlm.set(page, md);
+          if (result.pages.size > 0) {
+            models.add(result.model);
+            if (result.model !== result.requestedModel) {
+              switched.push({ from, to, requested: result.requestedModel, served: result.model });
+            }
+          }
+          llmUsed = true;
+          return "ok";
+        } catch (err) {
+          if (err instanceof ModelUnavailableError) {
+            // Every later request would fail the same way.
+            console.error(`PDF pages ${from}–${to}: model unavailable: ${err.message}`);
+            stopped = true;
+            return "failed";
+          }
+          const { kind, retryAfterMs } = classifyGeminiError(err);
+          if (kind === "minute" && rateWaits < MAX_RATE_LIMIT_WAITS && spend()) {
+            rateWaits++;
+            const wait = Math.min(retryAfterMs ?? 20_000, MAX_RATE_LIMIT_WAIT_MS);
+            console.warn(`PDF pages ${from}–${to}: per-minute rate limit; retrying the same pages in ${wait} ms`);
+            await sleep(wait);
+            continue;
+          }
+          console.error(`PDF pages ${from}–${to}: model transcription failed: ${err instanceof Error ? err.message : err}`);
+          return "failed";
+        }
+      }
+    };
+    const transcribeRange = async (from: number, to: number, isRetry: boolean): Promise<void> => {
+      if (stopped || (isRetry && !spend())) return;
+      const outcome = await call(from, to);
+      if (stopped) return;
+      if (outcome === "failed") {
+        if (from === to) return;
+        const mid = Math.floor((from + to) / 2);
+        await transcribeRange(from, mid, true);
+        await transcribeRange(mid + 1, to, true);
+        return;
+      }
+      if (from === to) return;
+      for (let page = from; page <= to && !stopped; page++) {
+        if (missing(page) && spend()) {
+          console.warn(`PDF page ${page}: the model didn't return it in pages ${from}–${to}; retrying it alone`);
+          await call(page, page);
+        }
+      }
+    };
+    for (let from = 1; from <= totalPages && !stopped; from += PDF_BATCH_PAGES) {
+      await transcribeRange(from, Math.min(totalPages, from + PDF_BATCH_PAGES - 1), false);
     }
   }
 

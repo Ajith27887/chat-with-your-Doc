@@ -1,6 +1,7 @@
 import { ApiError, FinishReason, GoogleGenAI, ThinkingLevel, type GenerateContentResponse } from "@google/genai";
 import { env } from "../env.js";
 import { classifyGeminiError } from "../gemini-errors.js";
+import { RatePacer } from "./embed.js";
 import { ModelUnavailableError, type PdfLlmParser, type Summarizer } from "./types.js";
 
 // Gemini reads the PDFs and writes the summaries (GEMINI_PARSE_MODEL), on the
@@ -59,8 +60,17 @@ function finish(res: GenerateContentResponse, what: string) {
   return { text: res.text ?? "", maxTokens: reason === FinishReason.MAX_TOKENS };
 }
 
-export const geminiPdfParser: PdfLlmParser = async (pdfBase64, range) =>
-  transcribe(pdfBase64, range).catch(permanent);
+// Parse requests a minute: under Flash-Lite's free-tier 15, with room for the
+// summary call. Split and retried pages (parse.ts) can send several requests
+// in a row, so they're spaced out here instead of running into 429s. Like the
+// embedding pacer, this is per process.
+export const PARSE_REQUESTS_PER_MINUTE = 12;
+const parsePacer = new RatePacer({ maxTextsPerMinute: PARSE_REQUESTS_PER_MINUTE, maxTokensPerMinute: Number.POSITIVE_INFINITY });
+
+export const geminiPdfParser: PdfLlmParser = async (pdfBase64, range) => {
+  await parsePacer.reserve(1, 0);
+  return transcribe(pdfBase64, range).catch(permanent);
+};
 
 // Transcribes a range of pages. The PDF comes first in every batch's request,
 // so Gemini's implicit cache can reuse it across batches.

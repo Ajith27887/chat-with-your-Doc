@@ -30,7 +30,7 @@ import { sweepOrphanFiles } from "../jobs/orphan-sweep.js";
 import { PROCESS_VERSION_QUEUE, startQueue, stopQueue } from "../jobs/queue.js";
 import { startWorkers } from "../jobs/worker.js";
 import { docxWithTable, multiPagePdf, sampleReportPdf } from "./fixtures/upload-fixtures.js";
-import { PDF_BATCH_PAGES } from "../ingest/parse.js";
+import { extraParseBudget, MIME, parseFile, PDF_BATCH_PAGES } from "../ingest/parse.js";
 
 
 let failed = 0;
@@ -266,6 +266,100 @@ try {
       (v?.warnings ?? []).includes(`Pages ${PDF_BATCH_PAGES + 1}–${PDF_BATCH_PAGES + 5} were transcribed by fake-fallback after fake-model declined.`),
       JSON.stringify(v?.warnings),
     );
+  }
+
+  console.log("Retrying refused and skipped pages");
+  {
+    // Fake parsers that log every range they're asked for; parseFile is
+    // called directly, with a sleep that doesn't wait.
+    const texts = (n: number) => Array.from({ length: n }, (_, i) => [`Text layer of page ${i + 1}.`]);
+    const noWait = { sleep: async () => {} };
+    const asked: string[] = [];
+    const modelText = (p: number) => `Model text of page ${p}.`;
+    const answer = (from: number, to: number, skip: (p: number) => boolean = () => false) => {
+      const pages = new Map<number, string>();
+      for (let p = from; p <= to; p++) if (!skip(p)) pages.set(p, modelText(p));
+      return served(pages);
+    };
+    const pageText = (r: Awaited<ReturnType<typeof parseFile>>, p: number) => r.pages.find((x) => x.page === p)?.markdown;
+
+    // Any range that includes page 7 is refused.
+    asked.length = 0;
+    const refuses7: PdfLlmParser = async (_b, { from, to }) => {
+      asked.push(`${from}-${to}`);
+      if (from <= 7 && 7 <= to) throw new Error("the model declined to transcribe these pages (RECITATION)");
+      return answer(from, to);
+    };
+    let r = await parseFile(MIME.pdf, multiPagePdf(texts(10)), { pdfLlmParser: refuses7, ...noWait });
+    check("a refused batch is split down to the refused page: exactly these calls",
+      asked.join(",") === "1-10,1-5,6-10,6-8,6-7,6-6,7-7,8-8,9-10", asked.join(","));
+    check("…only page 7 uses the text layer; the others come from the model",
+      pageText(r, 7) === "Text layer of page 7." && [1, 2, 3, 4, 5, 6, 8, 9, 10].every((p) => pageText(r, p) === modelText(p)));
+    check("…the warning names only page 7", r.warnings.some((w) => w.startsWith("Pages 7 were read from the text layer")), JSON.stringify(r.warnings));
+
+    // Page 4 is skipped in multi-page calls but returned on its own.
+    asked.length = 0;
+    const skips4: PdfLlmParser = async (_b, { from, to }) => {
+      asked.push(`${from}-${to}`);
+      return answer(from, to, (p) => p === 4 && from !== to);
+    };
+    r = await parseFile(MIME.pdf, multiPagePdf(texts(10)), { pdfLlmParser: skips4, ...noWait });
+    check("a skipped page is retried alone, once (2 calls), and comes from the model with no warning",
+      asked.join(",") === "1-10,4-4" && pageText(r, 4) === modelText(4) && !r.warnings.some((w) => w.includes("text layer")),
+      `${asked.join(",")} ${JSON.stringify(r.warnings)}`);
+
+    // Page 4 is skipped every time.
+    asked.length = 0;
+    const alwaysSkips4: PdfLlmParser = async (_b, { from, to }) => {
+      asked.push(`${from}-${to}`);
+      return answer(from, to, (p) => p === 4);
+    };
+    r = await parseFile(MIME.pdf, multiPagePdf(texts(10)), { pdfLlmParser: alwaysSkips4, ...noWait });
+    check("a page skipped every time is retried exactly once, then uses the text layer with a warning",
+      asked.join(",") === "1-10,4-4" && pageText(r, 4) === "Text layer of page 4." && r.warnings.some((w) => w.startsWith("Pages 4 were read")),
+      `${asked.join(",")} ${JSON.stringify(r.warnings)}`);
+
+    // A per-minute rate limit is waited out on the same pages, not split.
+    asked.length = 0;
+    let limited = false;
+    const waits: number[] = [];
+    const rateLimitedOnce: PdfLlmParser = async (_b, { from, to }) => {
+      asked.push(`${from}-${to}`);
+      if (!limited) {
+        limited = true;
+        throw Object.assign(new Error("429 per-minute"), { status: 429, retryAfter: 7 });
+      }
+      return answer(from, to);
+    };
+    r = await parseFile(MIME.pdf, multiPagePdf(texts(10)), { pdfLlmParser: rateLimitedOnce, sleep: async (ms) => void waits.push(ms) });
+    check("a per-minute 429 → the same range again after its retryDelay, not split",
+      asked.join(",") === "1-10,1-10" && waits.join(",") === "7000" && r.parseMethod === "llm", `${asked.join(",")} waits ${waits.join(",")}`);
+
+    // A model that always fails stops when the retry budget is spent.
+    asked.length = 0;
+    const alwaysFails: PdfLlmParser = async (_b, { from, to }) => {
+      asked.push(`${from}-${to}`);
+      throw new Error("simulated outage");
+    };
+    r = await parseFile(MIME.pdf, multiPagePdf(texts(30)), { pdfLlmParser: alwaysFails, ...noWait });
+    const budget = extraParseBudget(30);
+    const batches = asked.filter((a) => ["1-10", "11-20", "21-30"].includes(a)).length;
+    check(`a model that always fails: ${budget} extra calls at most (budget), on top of the 3 batches`,
+      budget === 15 && asked.length === 3 + budget && batches === 3, `${asked.length} calls: ${asked.join(",")}`);
+    check("…every page uses the text layer, with the 'model was unavailable' warning",
+      r.parseMethod === "text" && r.pages.every((p) => p.markdown === `Text layer of page ${p.page}.`) && r.warnings.some((w) => w.includes("model was unavailable")),
+      JSON.stringify(r.warnings));
+
+    // A permanent error while splitting stops every later call.
+    asked.length = 0;
+    const permanentOnSplit: PdfLlmParser = async (_b, { from, to }) => {
+      asked.push(`${from}-${to}`);
+      if (from === 1 && to === 10) throw new Error("refused");
+      throw new ModelUnavailableError("400: credit balance is too low");
+    };
+    r = await parseFile(MIME.pdf, multiPagePdf(texts(20)), { pdfLlmParser: permanentOnSplit, ...noWait });
+    check("a permanent error during a split stops at once (no more calls, not even the next batch)",
+      asked.join(",") === "1-10,1-5" && r.parseMethod === "text", asked.join(","));
   }
 
   console.log("Text that reads like instructions to an AI");

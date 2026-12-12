@@ -119,7 +119,7 @@ Everything runs on one Google AI Studio key, `GEMINI_API_KEY`, with one model pe
 
 ### Why chat and parsing use different models
 
-Each model has its own daily quota. If chat and parsing shared one, a single large upload could use up the requests chat needs for the rest of the day. So they run on different Flash-Lite models: chat on `gemini-3.5-flash-lite` (frequent questions that need speed) and parsing on `gemini-3.1-flash-lite` (only during uploads). `gemini-3.1-flash-lite` sometimes leaves out the `[1]` markers in answers, but that only matters for chat, not for turning PDF pages into markdown. An upload costs about pages ÷ 20 + 1 parse requests (20 pages per request, plus the summary).
+Each model has its own daily quota. If chat and parsing shared one, a single large upload could use up the requests chat needs for the rest of the day. So they run on different Flash-Lite models: chat on `gemini-3.5-flash-lite` (frequent questions that need speed) and parsing on `gemini-3.1-flash-lite` (only during uploads). `gemini-3.1-flash-lite` sometimes leaves out the `[1]` markers in answers, but that only matters for chat, not for turning PDF pages into markdown. An upload costs about pages ÷ 10 + 1 parse requests (10 pages per request, plus the summary), plus any retries (see below).
 
 `gemini-3.8-flash` is kept as an option (`GEMINI_PARSE_MODEL=gemini-3.8-flash`) for documents with harder layouts. It isn't the default because its free tier allows only 20 requests a day, which is one or two large uploads.
 
@@ -140,12 +140,25 @@ The first runs showed two header problems in both models. Stacked headings ("Thr
 
 `chat:live` on the result answered table questions from page 1, page 3, the continued table on page 5 and a footnote on page 11, each with the right citation in 1.7–2.1 s, and refused the off-topic question.
 
-The full 80-page filing took 352 s: 185 chunks, 58 of them tables, with no 429s. Two limits showed:
+### When the model refuses or skips pages
 
-- **Pages 61–80:** the model refused them with `RECITATION`, Gemini's filter against repeating published text word for word. They fell back to the text layer with a warning, as designed.
-- **Page 15:** left out of its 20-page batch, so it was also read from the text layer.
+PDFs are sent 10 pages per request (`PDF_BATCH_PAGES`), so an 80-page file takes 8 requests. A page the model doesn't transcribe would otherwise fall back to the PDF's text layer, where tables lose their layout. So `parsePdf` (`src/ingest/parse.ts`) retries before falling back:
 
-Both come back as warnings on the document, so the user can see them.
+- **A refused request** (for example `RECITATION`, Gemini's filter against repeating published text word for word, or a timeout or 5xx) is split in half, and each half is retried, down to single pages. Only the pages that still fail use the text layer.
+- **A skipped page**, one the model left out or returned empty while the text layer has text, is retried once on its own.
+- **A per-minute rate limit** isn't a page problem, so the same pages are retried after the wait the API asks for (at most 60 s, 3 times per file), never split. A used-up daily quota, or another permanent error, stops all model calls for the file at once.
+- **The budget:** retries are capped per file at `max(10, pages ÷ 2)` extra requests. Ten is enough to isolate one refused page in a 10-page batch by halving. Real parse calls are paced at 12 a minute (`PARSE_REQUESTS_PER_MINUTE`), under Flash-Lite's 15.
+
+On the full 80-page filing:
+
+| | 20-page batches, no retries | 10-page batches with retries |
+| --- | --- | --- |
+| Pages from the text layer | 21 (page 15, pages 61–80) | 2 (pages 74–75, which have no readable text anyway) |
+| Chunks | 185 (58 tables) | 192 (59 tables) |
+| Time to ready | 352 s | 589 s |
+| 429s | none | none |
+
+The model refused pages 71–80; splitting narrowed that to pages 74 and 75, for about 6 extra requests. Page 15, which the model had left out, now comes from the model. The run is slower because requests are paced and run one after another, but the document keeps its tables, and the previous version keeps answering until it's ready. Pages that still fall back are named in a warning on the document.
 
 ### Why a Flash-Lite model answers
 

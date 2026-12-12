@@ -26,6 +26,7 @@ Read this file and `feature_list.json` at the start of each session. Add a new e
   - Answers use `GEMINI_CHAT_MODEL` (default `gemini-3.5-flash-lite`), about 1.5 s per question.
   - PDF reading and summaries use `GEMINI_PARSE_MODEL` (default `gemini-3.1-flash-lite` since the SEC tables test; `gemini-3.8-flash` is optional for harder documents). `GEMINI_MODEL` is no longer read; it only triggers a startup warning.
   - Ingestion embeds at 80 texts and 22K estimated tokens a minute (`EMBEDDING_PACE`); the chat limit is 10 questions a minute per user.
+  - PDFs are parsed 10 pages per request. Refused requests are split down to single pages, skipped pages are retried once, and a per-minute 429 is waited out. There's a per-file retry budget, and parse calls are paced at 12 a minute (README, "When the model refuses or skips pages").
   - A used-up daily quota fails at once with its own message, and the server deadline is 75 s (README, "AI models and limits").
 - **Migrations through `0016`** (`0013`: `app_instance`, `document_versions.parse_model`; `0014`: chat message status, model and citation quote; `0015`: citation position). `npm run migrate` also creates the `app_instance` row.
 - **Done:** Step 9, the documents UI: `GET /documents` (each document's active and newest version, with warnings tagged `important` by `src/documents/warnings.ts`) and the list on `/` (`frontend/src/components/documents/`). It has upload, "Upload new version", polling every 3 s only while something is processing, failed versions with their reason, and the summary and warnings. 
@@ -62,6 +63,38 @@ npm run dev:frontend             # http://localhost:3000
 ---
 
 ## Session log
+
+### 2026-12-12 (split-and-retry PDF parsing, 10-page batches)
+**Commit first:** `e0c67c9`, "Parse on gemini-3.1-flash-lite with table rules; pace embeddings; chat limit 10/min; real model limits in README".
+
+**Changed:**
+- **`ingest/parse.ts`:** `PDF_BATCH_PAGES` 20 → 10. `transcribeRange` replaces the one-try loop:
+  - a failed request is split in half, down to single pages;
+  - a page the model left out (or returned empty while the text layer has text) gets one single-page retry, now logged;
+  - a per-minute 429 (`classifyGeminiError`) retries the same pages after `min(retryDelay ?? 20 s, 60 s)`, at most 3 times per file, never split;
+  - `ModelUnavailableError` (including a daily quota) stops every later call;
+  - a per-file budget of `max(10, ceil(pages / 2))` extra requests: 5 was too few, since isolating one page in a 10-page batch takes 8;
+  - an injectable `sleep`;
+  - pages the model returns outside the requested range are dropped.
+- **`ingest/gemini.ts`:** the real parser is paced at 12 requests a minute (`PARSE_REQUESTS_PER_MINUTE`, a `RatePacer` with `reserve(1, 0)`). The test fakes aren't paced.
+- **README:** a new "When the model refuses or skips pages" section with the before/after table; the upload cost is now pages ÷ 10 + 1.
+
+**Checked:**
+- `npm --prefix backend run typecheck`; `npm --prefix backend run test`: all 10 suites ALL PASS. `test:process` adds:
+  - a refused page 7 gives exactly the calls 1–10, 1–5, 6–10, 6–8, 6–7, 6, 7, 8, 9–10, and only page 7 falls back, with a warning naming it;
+  - a skipped page is retried once and recovered;
+  - a page skipped every time is retried once, then falls back;
+  - a per-minute 429 retries the same range after its 7 s delay;
+  - an always-failing model stops at 3 batches + 15 extra calls, with the text layer and the "unavailable" warning;
+  - a permanent error during a split stops at once.
+- **Full 80-page Lumentum 10-Q with the defaults (not kept):**
+  - Fallback pages went from 21 (15, 61–80) to 2 (74–75, which have no readable text anyway); page 15 now comes from the model.
+  - 192 chunks (59 tables), 589 s (it was 352 s), no 429s.
+  - The `RECITATION` refusal of 71–80 was split to 74 and 75 for about 6 extra requests.
+
+**Open:**
+- **Slower:** 589 s against 352 s, from pacing and sequential 10-page requests. Running batches 2 at a time within the 12-a-minute pace could win some of it back; not done.
+- The rest of "Open" from the previous entry still applies.
 
 ### 2026-12-12 (Flash-Lite parsing, embedding pacing, chat limit 10/min)
 **Commit first:** `533d691`, "Add chat UI, per-task Gemini models and quota handling" (everything from Step 13 and the quota work).
