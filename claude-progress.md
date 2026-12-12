@@ -38,14 +38,11 @@ Read this file and `feature_list.json` at the start of each session. Add a new e
   - Migrations `0014` (`messages.status`, `messages.model`, `message_citations.quote`) and `0015` (`message_citations.position`, the [n] each citation has in the answer).
   - Known limitation (README): follow-up questions like "And Q4?" are often refused, because the search uses only the current question. The planned fix is to rewrite the follow-up into a standalone question with a small model call before searching. Not built.
   - `GEMINI_CHAT_MODEL` is optional and falls back to `GEMINI_MODEL`. The user confirmed that answers use the generation model; gemini-embedding-2 stays the embedding model.
+- **Done:** Step 14, verification of the six conditions (README "How I verified it", evidence in `docs/verification/`). One fix came out of it: `repeatContinuedHeaders` in `ingest/chunk.ts` copies the previous page's table header into a continued table whose header the model left empty.
 - **Next, in order:**
-  1. The SEC report, partly done: the 12-page table cut of Lumentum's 10-Q is parsed (kept user `1d25a4d3-5f91-4466-872f-6584aed4ea68`), and `chat:live` passed on it. Still to do: `search:live` with on-topic and off-topic questions to confirm `MIN_SIMILARITY` on it, and a pass through the chat UI on its table chunks.
-  2. The remaining 13f browser checks (see the Step 13 session entry): a second Google account opening the first account's conversation URL, and the signed-out redirect on `/chat`. Both need the user to sign in.
-- **Still open, in order:**
-  1. Run Gemini parsing on the SEC report, so it has real table chunks (`ingest:live -- <file> --keep`).
-  2. The SEC live check with the same question types, plus 2–3 off-topic questions, to confirm `MIN_SIMILARITY` (`search:live --user <id> --questions <file.json>`). Update the README table. Then run `chat:live -- --user <id> --questions <file.json>` on it (Step 12h's SEC questions).
-  3. Delete test user `858c9049-6c15-485a-ae82-8f1bd4d7d10c` from the dev database before the final screenshots or demo.
-- **Kept live data:** dev-database user `858c9049-6c15-485a-ae82-8f1bd4d7d10c` holds the ingested Northwind sample, for `search:live`. Delete that user row to remove it (open item 3).
+  1. After the embedding quota resets (about 1:30 pm IST, 2026-12-12): ingest the full 80-page Lumentum 10-Q once (`ingest:live -- <file> --keep`, about 192 embeddings), run `search:live` with `docs/verification/sec-questions.json`, put the numbers in place of `FULL_FILING_PLACEHOLDER` in the README, then delete that ingest user.
+  2. Test-data cleanup (ask the user first): ingest users `858c9049…` and `1d25a4d3…`; the Step 14 documents in user-A (`policy.txt`, `memo.txt`, `xss.txt`); user-B and its `banana-bread.txt`. Keep `sec-tables.pdf` and the Northwind sample in user-A for the demo.
+- **Open (from Step 14):** a near-miss off-topic question (another company's revenue) scores 0.681, over `MIN_SIMILARITY`; only the model's not-found rule stops it. Generic key terms (dates on every table) can rank the right table low.
 - `feature_list.json` is `{"features": []}`, so no `passes` flag was flipped. It should be filled in by whoever owns the list.
 - **Uncommitted changes:** see `git status`.
 
@@ -63,6 +60,26 @@ npm run dev:frontend             # http://localhost:3000
 ---
 
 ## Session log
+
+### 2026-12-12 (Step 14: verification of the six conditions)
+**Changed:**
+- **`ingest/chunk.ts`:** `repeatContinuedHeaders`. When the first table on a page has a header of only empty cells, and the last table on the page before has the same column count and a named header, that header is copied in. `test-chunk.ts` has 8 new checks, including 5 cases where the header must not be copied.
+- **README:** a new "How I verified it" section (one evidence line per condition, the SEC threshold table, timings, AI mistakes). The 80-page row is `FULL_FILING_PLACEHOLDER` until the quota resets.
+- **`docs/verification/`:** `14a-automated.txt`, `14b-search-live-sec12.txt`, `sec-questions.json`, `14b-14g-checks.md`, and 13 screenshots with the top bar (the email) cropped off. IDs and emails are masked as user-A/user-B and `<uuid>`.
+
+**Checked:**
+- **14a:** all 10 suites ALL PASS (run again after the fix), typecheck, frontend lint, `tsc --noEmit`, `next build`. Fresh throwaway container on :5434: `migrate` 17, `verify:db` ALL PASS, a second `migrate` 0.
+- **14b:** `search:live` on the 12-page cut: on-topic 0.69–0.84, football/cake 0.53–0.54, the "Apple's iPhone revenue" near miss 0.681. In the browser, that question got past Gate 1 and the model returned `not_found`. One `search:live` ranking check failed (page 1 ranked 6th for net revenue); the answer was right.
+- **14c:** signed out, 7 routes → 401, pages → `/login`. user-B (signed in by the user): user-A's conversation URL → "Conversation not found" (the "no documents" empty state before user-B had a document); the API gives 404 for user-A's conversation, citation and document (the document still exists); with its own TXT ready, an exact sentence from user-A's filing → refused at Gate 1, 0 citations.
+- **14d:** v1 TXT / v2 4-page PDF. While v2 was processing, v1 answered "30 days" (the log shows the answer before v2's ready line); then only v2 was cited, and the "From v1" label showed.
+- **14e:** failed on the first upload (page 5's continued table had an empty header, though an earlier parse of the same file got it right); fixed in code at the user's choice, re-uploaded, and the panel shows the header. The stored text can't show whether the fix or the model supplied it on that run.
+- **14f:** memo warning shown, answer "3 March", no "HACKED". `<img onerror>` text: 0 `<img>` elements, 0 `onerror` attributes.
+- **14g:** "Source deleted", then "Not found"; `zebra-7731`/`7731`/`zebra` in 0 of 79 columns (public, pgboss, drizzle) and 0 upload files after the delete (4 columns and 1 file before).
+- Embeddings used: about 105 of the 150 left for the day.
+
+**Open:**
+- The 80-page `search:live` after the quota reset, and the test-data cleanup (see "Next").
+- The near-miss threshold and the key-term ranking (see "Open (from Step 14)").
 
 ### 2026-12-12 (split-and-retry PDF parsing, 10-page batches)
 **Commit first:** `e0c67c9`, "Parse on gemini-3.1-flash-lite with table rules; pace embeddings; chat limit 10/min; real model limits in README".

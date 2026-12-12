@@ -1,0 +1,11 @@
+[
+  {"question": "What was Lumentum's net revenue for the three months ended September 26, 2026?", "expectedPage": 1, "expectTop": "Net revenue", "why": "income statement (table)"},
+  {"question": "What were total assets as of September 26, 2026?", "expectedPage": 3, "expectTop": "Total assets", "why": "balance sheet (table)"},
+  {"question": "How much cash was paid for taxes in the quarter?", "expectedPage": 5, "expectTop": "Cash paid for taxes", "why": "continued cash-flow table"},
+  {"question": "What was diluted net income per share?", "expectedPage": 7, "expectTop": "per share", "why": "EPS note (table)"},
+  {"question": "Which countries have defined benefit pension plans?", "expectedPage": 11, "expectTop": "pension", "why": "footnote text"},
+  {"question": "How much amortization of intangible assets is expected in fiscal 2028?", "expectedPage": 12, "expectTop": "2028", "why": "paraphrase (future amortization)"},
+  {"question": "Who won the 2022 football world cup?", "expectedPage": null, "why": "off-topic"},
+  {"question": "What is the recipe for chocolate cake?", "expectedPage": null, "why": "off-topic"},
+  {"question": "What was Apple's iPhone revenue last quarter?", "expectedPage": null, "why": "near-miss off-topic (finance, other company)"}
+]

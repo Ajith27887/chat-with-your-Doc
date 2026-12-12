@@ -1,0 +1,126 @@
+# 14b. search:live on the 12-page Lumentum 10-Q table cut, as parsed and kept earlier by an ingest-live test user (36 chunks). 2026-12-12. User id masked.
+$ npm --prefix backend run search:live -- --user <user-ingest> --questions sec-questions.json
+
+Q: What was Lumentum's net revenue for the three months ended September 26, 2026?  [income statement (table)]
+   bestSimilarity 0.7579   keyTerms ["Lumentum","September","26","2026"]
+   1. p9      text  sim 0.7177 fts no  key yes rrf 0.03200  sec-tables.pdf v1: Table of Contents LUMENTUM HOLDINGS INC. NOTES TO CONDENSED 
+   2. p9–10   text  sim 0.7141 fts no  key yes rrf 0.03126  sec-tables.pdf v1: There were no unrealized losses on our cash equivalents and 
+   3. p4      table sim 0.7104 fts no  key yes rrf 0.03125  sec-tables.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   4. p3      table sim 0.6805 fts no  key yes rrf 0.03021  sec-tables.pdf v1: | | September 26, 2026 | June 27, 2026 | |:---|:---|:---| | 
+   5. p11     text  sim 0.6628 fts no  key yes rrf 0.02955  sec-tables.pdf v1: (1) We have defined benefit pension plans in Japan, Switzerl
+   6. p1      table sim 0.7579 fts no  key yes rrf 0.02938  sec-tables.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   7. p5      table sim 0.6690 fts no  key yes rrf 0.02840  sec-tables.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   8. p12     table sim 0.6880 fts no  key yes rrf 0.02837  sec-tables.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   PASS  expected page 1 in the results
+   FAIL  top result covers page 1 and contains "Net revenue"
+
+Q: What were total assets as of September 26, 2026?  [balance sheet (table)]
+   bestSimilarity 0.8384   keyTerms ["September","26","2026"]
+   1. p3      table sim 0.8384 fts yes key yes rrf 0.04865  sec-tables.pdf v1: | | September 26, 2026 | June 27, 2026 | |:---|:---|:---| | 
+   2. p10     table sim 0.8223 fts yes key yes rrf 0.04518  sec-tables.pdf v1: | | Level 1 | Level 2 | Level 3 | Total | |:---|:---|:---|:-
+   3. p12     table sim 0.7461 fts yes key yes rrf 0.04290  sec-tables.pdf v1: | | Gross Carrying Amounts | Accumulated Amortization | Net 
+   4. p8      table sim 0.7962 fts no  key yes rrf 0.03012  sec-tables.pdf v1: | | Amortized Cost | Gross Unrealized Gains | Gross Unrealiz
+   5. p11     table sim 0.7643 fts no  key yes rrf 0.02988  sec-tables.pdf v1: | | September 26, 2026 | June 27, 2026 | |:---|:---|:---| | 
+   6. p9      table sim 0.7712 fts no  key yes rrf 0.02986  sec-tables.pdf v1: | | Fair Value | Unrealized Losses | Gross Unrealized Losses
+   7. p11     text  sim 0.7416 fts no  key yes rrf 0.02973  sec-tables.pdf v1: (1) We have defined benefit pension plans in Japan, Switzerl
+   8. p11     table sim 0.7745 fts no  key yes rrf 0.02963  sec-tables.pdf v1: | | September 26, 2026 | June 27, 2026 | |:---|:---|:---| | 
+   PASS  expected page 3 in the results
+   PASS  top result covers page 3 and contains "Total assets"
+
+Q: How much cash was paid for taxes in the quarter?  [continued cash-flow table]
+   bestSimilarity 0.7848   keyTerms []
+   1. p5      table sim 0.7848 fts no  key no  rrf 0.01639  sec-tables.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   2. p4      table sim 0.7615 fts no  key no  rrf 0.01613  sec-tables.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   3. p1      table sim 0.6900 fts no  key no  rrf 0.01587  sec-tables.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   4. p3      table sim 0.6796 fts no  key no  rrf 0.01563  sec-tables.pdf v1: | | September 26, 2026 | June 27, 2026 | |:---|:---|:---| | 
+   5. p6      table sim 0.6781 fts no  key no  rrf 0.01538  sec-tables.pdf v1: | | Common Stock Shares | Common Stock Amount | Additional P
+   6. p2      table sim 0.6770 fts no  key no  rrf 0.01515  sec-tables.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   7. p10     text  sim 0.6731 fts no  key no  rrf 0.01493  sec-tables.pdf v1: (1) Excludes $489.2 million in cash held in our bank account
+   8. p12     table sim 0.6726 fts no  key no  rrf 0.01471  sec-tables.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   PASS  expected page 5 in the results
+   PASS  top result covers page 5 and contains "Cash paid for taxes"
+
+Q: What was diluted net income per share?  [EPS note (table)]
+   bestSimilarity 0.7706   keyTerms []
+   1. p6–7    text  sim 0.7419 fts yes key no  rrf 0.03252  sec-tables.pdf v1: See accompanying Notes to Condensed Consolidated Financial S
+   2. p7      table sim 0.7706 fts yes key no  rrf 0.03227  sec-tables.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   3. p1      table sim 0.7259 fts yes key no  rrf 0.03200  sec-tables.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   4. p2      table sim 0.7010 fts no  key no  rrf 0.01563  sec-tables.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   5. p6      table sim 0.6971 fts no  key no  rrf 0.01538  sec-tables.pdf v1: | | Common Stock Shares | Common Stock Amount | Additional P
+   6. p7–8    text  sim 0.6867 fts no  key no  rrf 0.01515  sec-tables.pdf v1: Potentially dilutive common shares result from stock-based b
+   7. p6      table sim 0.6747 fts no  key no  rrf 0.01493  sec-tables.pdf v1: | | Series A Convertible Preferred Stock Shares | Series A C
+   8. p1      text  sim 0.6744 fts no  key no  rrf 0.01471  sec-tables.pdf v1: PART I - FINANCIAL INFORMATION ITEM 1. FINANCIAL STATEMENTS 
+   PASS  expected page 7 in the results
+   PASS  top result covers page 7 and contains "per share"
+
+Q: Which countries have defined benefit pension plans?  [footnote text]
+   bestSimilarity 0.6924   keyTerms []
+   1. p11     text  sim 0.6924 fts no  key no  rrf 0.01639  sec-tables.pdf v1: (1) We have defined benefit pension plans in Japan, Switzerl
+   2. p11     table sim 0.5929 fts no  key no  rrf 0.01613  sec-tables.pdf v1: | | September 26, 2026 | June 27, 2026 | |:---|:---|:---| | 
+   3. p11     text  sim 0.5704 fts no  key no  rrf 0.01587  sec-tables.pdf v1: (1) Refer to “Note 11. Restructuring and Related Charges.” (
+   4. p11     text  sim 0.5662 fts no  key no  rrf 0.01563  sec-tables.pdf v1: **Other Current Liabilities** The components of other curren
+   5. p12     text  sim 0.5621 fts no  key no  rrf 0.01538  sec-tables.pdf v1: The following table presents details of amortization for the
+   6. p7–8    text  sim 0.5614 fts no  key no  rrf 0.01515  sec-tables.pdf v1: Potentially dilutive common shares result from stock-based b
+   7. p10     text  sim 0.5577 fts no  key no  rrf 0.01493  sec-tables.pdf v1: (1) Excludes $489.2 million in cash held in our bank account
+   8. p12     text  sim 0.5573 fts no  key no  rrf 0.01471  sec-tables.pdf v1: Table of Contents LUMENTUM HOLDINGS INC. NOTES TO CONDENSED 
+   PASS  expected page 11 in the results
+   PASS  top result covers page 11 and contains "pension"
+
+Q: How much amortization of intangible assets is expected in fiscal 2028?  [paraphrase (future amortization)]
+   bestSimilarity 0.8310   keyTerms ["2028"]
+   1. p12     table sim 0.8310 fts no  key yes rrf 0.03279  sec-tables.pdf v1: | Fiscal Years | | |:---|:---| | Remainder of 2027 | $ 90.7 
+   2. p12     text  sim 0.7897 fts no  key no  rrf 0.01613  sec-tables.pdf v1: Based on the carrying amount of our acquired intangible asse
+   3. p12     table sim 0.7488 fts no  key no  rrf 0.01587  sec-tables.pdf v1: | | Gross Carrying Amounts | Accumulated Amortization | Net 
+   4. p12     table sim 0.7341 fts no  key no  rrf 0.01563  sec-tables.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   5. p12     text  sim 0.7091 fts no  key no  rrf 0.01538  sec-tables.pdf v1: The following table presents details of amortization for the
+   6. p12     text  sim 0.7073 fts no  key no  rrf 0.01515  sec-tables.pdf v1: Table of Contents LUMENTUM HOLDINGS INC. NOTES TO CONDENSED 
+   7. p11     table sim 0.6709 fts no  key no  rrf 0.01493  sec-tables.pdf v1: | | September 26, 2026 | June 27, 2026 | |:---|:---|:---| | 
+   8. p1      table sim 0.6694 fts no  key no  rrf 0.01471  sec-tables.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   PASS  expected page 12 in the results
+   PASS  top result covers page 12 and contains "2028"
+
+Q: Who won the 2022 football world cup?  [off-topic]
+   bestSimilarity 0.5442   keyTerms ["2022"]
+   1. p1      table sim 0.5442 fts no  key no  rrf 0.01639  sec-tables.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   2. p6      table sim 0.5397 fts no  key no  rrf 0.01613  sec-tables.pdf v1: | | Common Stock Shares | Common Stock Amount | Additional P
+   3. p2      table sim 0.5384 fts no  key no  rrf 0.01587  sec-tables.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   4. p3      table sim 0.5317 fts no  key no  rrf 0.01563  sec-tables.pdf v1: | | September 26, 2026 | June 27, 2026 | |:---|:---|:---| | 
+   5. p10     text  sim 0.5226 fts no  key no  rrf 0.01538  sec-tables.pdf v1: (1) Excludes $489.2 million in cash held in our bank account
+   6. p6      table sim 0.5223 fts no  key no  rrf 0.01515  sec-tables.pdf v1: | | Series A Convertible Preferred Stock Shares | Series A C
+   7. p12     table sim 0.5204 fts no  key no  rrf 0.01493  sec-tables.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   8. p7      table sim 0.5190 fts no  key no  rrf 0.01471  sec-tables.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+
+Q: What is the recipe for chocolate cake?  [off-topic]
+   bestSimilarity 0.5259   keyTerms []
+   1. p10     text  sim 0.5259 fts no  key no  rrf 0.01639  sec-tables.pdf v1: (1) Excludes $489.2 million in cash held in our bank account
+   2. p6      table sim 0.5153 fts no  key no  rrf 0.01613  sec-tables.pdf v1: | | Series A Convertible Preferred Stock Shares | Series A C
+   3. p5–6    text  sim 0.5106 fts no  key no  rrf 0.01587  sec-tables.pdf v1: See accompanying Notes to Condensed Consolidated Financial S
+   4. p6      table sim 0.5099 fts no  key no  rrf 0.01563  sec-tables.pdf v1: | | Common Stock Shares | Common Stock Amount | Additional P
+   5. p4–5    text  sim 0.5098 fts no  key no  rrf 0.01538  sec-tables.pdf v1: See accompanying Notes to Condensed Consolidated Financial S
+   6. p3–4    text  sim 0.5098 fts no  key no  rrf 0.01515  sec-tables.pdf v1: See accompanying Notes to Condensed Consolidated Financial S
+   7. p1      table sim 0.5094 fts no  key no  rrf 0.01493  sec-tables.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   8. p12     text  sim 0.5075 fts no  key no  rrf 0.01471  sec-tables.pdf v1: The following table presents details of amortization for the
+
+Q: What was Apple's iPhone revenue last quarter?  [near-miss off-topic (finance, other company)]
+   bestSimilarity 0.6813   keyTerms ["Apple"]
+   1. p1      table sim 0.6813 fts no  key no  rrf 0.01639  sec-tables.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   2. p12     table sim 0.6344 fts no  key no  rrf 0.01613  sec-tables.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   3. p2      table sim 0.6342 fts no  key no  rrf 0.01587  sec-tables.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   4. p7      table sim 0.6293 fts no  key no  rrf 0.01563  sec-tables.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   5. p4      table sim 0.6292 fts no  key no  rrf 0.01538  sec-tables.pdf v1: | | Three Months Ended September 26, 2026 | Three Months End
+   6. p3      table sim 0.6289 fts no  key no  rrf 0.01515  sec-tables.pdf v1: | | September 26, 2026 | June 27, 2026 | |:---|:---|:---| | 
+   7. p10     text  sim 0.6164 fts no  key no  rrf 0.01493  sec-tables.pdf v1: (1) Excludes $489.2 million in cash held in our bank account
+   8. p8      table sim 0.6159 fts no  key no  rrf 0.01471  sec-tables.pdf v1: | | Amortized Cost | Gross Unrealized Gains | Gross Unrealiz
+
+bestSimilarity by question:
+  on-topic  0.7579  What was Lumentum's net revenue for the three months ended September 26, 2026? [income statement (table)]
+  on-topic  0.8384  What were total assets as of September 26, 2026? [balance sheet (table)]
+  on-topic  0.7848  How much cash was paid for taxes in the quarter? [continued cash-flow table]
+  on-topic  0.7706  What was diluted net income per share? [EPS note (table)]
+  on-topic  0.6924  Which countries have defined benefit pension plans? [footnote text]
+  on-topic  0.8310  How much amortization of intangible assets is expected in fiscal 2028? [paraphrase (future amortization)]
+  off-topic 0.5442  Who won the 2022 football world cup? [off-topic]
+  off-topic 0.5259  What is the recipe for chocolate cake? [off-topic]
+  off-topic 0.6813  What was Apple's iPhone revenue last quarter? [near-miss off-topic (finance, other company)]
+
+1 FAILED
