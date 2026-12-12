@@ -24,7 +24,8 @@ Read this file and `feature_list.json` at the start of each session. Add a new e
 - **Done:** Step 13, the chat UI at `/chat` and `/chat/[id]` (`frontend/src/components/chat/`). It has the conversation sidebar, SSE progress, answers with clickable `[n]` markers, the refusal card, the citation panel (`GET /conversations/citations/:chunkId`) and the document picker (13e, saved in `messages.document_ids`, migration `0016`). The 13f browser checks still waiting are listed in the session log.
 - **Done:** Gemini quota handling and per-task models.
   - Answers use `GEMINI_CHAT_MODEL` (default `gemini-3.5-flash-lite`), about 1.5 s per question.
-  - PDF reading and summaries use `GEMINI_PARSE_MODEL` (`GEMINI_MODEL`, then `gemini-3.8-flash`).
+  - PDF reading and summaries use `GEMINI_PARSE_MODEL` (default `gemini-3.1-flash-lite` since the SEC tables test; `gemini-3.8-flash` is optional for harder documents). `GEMINI_MODEL` is no longer read; it only triggers a startup warning.
+  - Ingestion embeds at 80 texts and 22K estimated tokens a minute (`EMBEDDING_PACE`); the chat limit is 10 questions a minute per user.
   - A used-up daily quota fails at once with its own message, and the server deadline is 75 s (README, "AI models and limits").
 - **Migrations through `0016`** (`0013`: `app_instance`, `document_versions.parse_model`; `0014`: chat message status, model and citation quote; `0015`: citation position). `npm run migrate` also creates the `app_instance` row.
 - **Done:** Step 9, the documents UI: `GET /documents` (each document's active and newest version, with warnings tagged `important` by `src/documents/warnings.ts`) and the list on `/` (`frontend/src/components/documents/`). It has upload, "Upload new version", polling every 3 s only while something is processing, failed versions with their reason, and the summary and warnings. 
@@ -37,7 +38,7 @@ Read this file and `feature_list.json` at the start of each session. Add a new e
   - Known limitation (README): follow-up questions like "And Q4?" are often refused, because the search uses only the current question. The planned fix is to rewrite the follow-up into a standalone question with a small model call before searching. Not built.
   - `GEMINI_CHAT_MODEL` is optional and falls back to `GEMINI_MODEL`. The user confirmed that answers use the generation model; gemini-embedding-2 stays the embedding model.
 - **Next, in order:**
-  1. The SEC report: Gemini parsing, the search live check, and `chat:live` on it, then a pass through the chat UI on real table chunks. The tables requirement (condition 4) and the 0.6 threshold both depend on it, and every live check so far used the 3-page Northwind sample. It needs the SEC PDF from the user.
+  1. The SEC report, partly done: the 12-page table cut of Lumentum's 10-Q is parsed (kept user `1d25a4d3-5f91-4466-872f-6584aed4ea68`), and `chat:live` passed on it. Still to do: `search:live` with on-topic and off-topic questions to confirm `MIN_SIMILARITY` on it, and a pass through the chat UI on its table chunks.
   2. The remaining 13f browser checks (see the Step 13 session entry): a second Google account opening the first account's conversation URL, and the signed-out redirect on `/chat`. Both need the user to sign in.
 - **Still open, in order:**
   1. Run Gemini parsing on the SEC report, so it has real table chunks (`ingest:live -- <file> --keep`).
@@ -61,6 +62,58 @@ npm run dev:frontend             # http://localhost:3000
 ---
 
 ## Session log
+
+### 2026-12-12 (Flash-Lite parsing, embedding pacing, chat limit 10/min)
+**Commit first:** `533d691`, "Add chat UI, per-task Gemini models and quota handling" (everything from Step 13 and the quota work).
+
+**SEC filing:**
+- Lumentum Holdings Inc. Form 10-Q, quarter ended September 26, 2026 (80 pages, 2.1 MB), from the company's investor-relations site (`d18rn0p25nwr6d.cloudfront.net/CIK-0001633978/…pdf`). The user approved the download.
+- Cut down with Ghostscript to 12 table pages: the five statements, EPS, and Notes 5, 6, 7 and 8. It includes a cash-flow statement that continues onto page 5 without a header. The files are in the scratchpad (`…/scratchpad/sec/`), which may be cleared.
+
+**Parse test** (each run's chunks compared with the PDF's text layer number by number, page by page; `ingest:live` prints only 1,200 characters of each chunk, so the comparison reads the chunks from the database):
+- **First runs:** both models kept every table number, but two header problems lost column names.
+  - Stacked headings: "Three Months Ended" became the header, and the dates went into the body.
+  - The continued table had an empty header row.
+  - `gemini-3.1-flash-lite` also dropped page 11's footnote paragraphs (13 numbers).
+- **Fix:** three rules in `PARSER_SYSTEM` (`ingest/gemini.ts`): combine stacked headings, repeat the header on a continued table, keep the footnotes under tables.
+- **`gemini-3.1-flash-lite` with the rules:** every number on all 12 pages, all headers named, the continuation repeats the full header, footnotes kept, in 38 s.
+- **`gemini-3.5-flash-lite`:** all numbers and footnotes kept, but it ignored the header rules: the header was "Three Months Ended" with fewer cells than the rows, and the multi-level equity headers weren't combined.
+- **Decision:** parse on `gemini-3.1-flash-lite`. That's also a different model from chat, so uploads can't use up chat's quota.
+- `chat:live` on the result: ALL PASS. Net revenue (page 1), total assets (page 3), cash paid for taxes (page 5, the continued table) and the pension footnote (page 11) were answered in 1.7–2.1 s with the right citations; the off-topic question was refused at Gate 1.
+- **Full 80 pages with the defaults:** 352 s, 185 chunks (58 tables), no 429s and no retries with pacing.
+  - Pages 61–80: the model refused them with `RECITATION`, so the text layer was used, with a warning.
+  - Page 15 was left out of its 20-page batch and also fell back to the text layer.
+  - Pages 71–76 have no readable text.
+  - Not kept.
+- The superseded test users (`c0752a6c…`, `fdd63c42…`, `0da9c31f…`) were deleted. Their upload files are left for the orphan sweep.
+
+**Changed:**
+- **`env.ts`:** `GEMINI_PARSE_MODEL` defaults to `gemini-3.1-flash-lite`; `GEMINI_MODEL` is no longer read and prints a startup warning if set. `.env.example` and CLAUDE.md are updated.
+- **`ingest/embed.ts`:** `RatePacer`, a sliding 60 s window over texts and estimated tokens (chars / 3), served in order, with a fake clock in tests. `createBatchedEmbedder({ pacer })` reserves before every call, retries included. The ingestion embedder uses batches of 10 at 80 texts and 22K tokens a minute (`EMBEDDING_PACE` in `embeddings/config.ts`); the question embedder isn't paced.
+- **`chat/config.ts`:** `RATE_LIMIT.max` 20 → 10, below Flash-Lite's 15 a minute.
+- **README "AI models and limits":**
+  - why chat and parsing use different models;
+  - the SEC test results and the prompt rules;
+  - the per-model limits table (3.8 Flash 20 a day; Flash-Lite 15 a minute and 500 a day; embeddings 100 a minute, 30K tokens a minute, 1,000 a day);
+  - embedding pacing (a 200-page report in about 6–7 minutes, about 4–5 large documents a day, one process at a time);
+  - the chat limit of 10 a minute.
+
+**Checked:**
+- `npm --prefix backend run typecheck`; `npm --prefix backend run test`: all 10 suites ALL PASS. `test:process` adds 7 pacing checks:
+  - 200 texts over 3 windows, never more than 80 texts in a window;
+  - input order kept;
+  - the chars / 3 estimate;
+  - the token limit;
+  - an oversized batch goes alone, and the next one waits;
+  - retries reserve too.
+- With `GEMINI_MODEL=gemini-3.8-flash` on the command line, the warning is printed. Without overrides, the models in effect are parse `gemini-3.1-flash-lite` and chat `gemini-3.5-flash-lite`, so `backend/.env` doesn't set either. `backend/.env` was never read.
+
+**Open:**
+- **Page 15:** silently left out in the full run. It's a page-level gap in long batches with this model. A smaller batch (`PDF_BATCH_PAGES` 20 → 10) might help, at the cost of more parse requests. Not tried yet.
+- **`RECITATION`:** refusals on boilerplate pages fall back to the text layer. `gemini-3.8-flash` may behave the same; not tested.
+- Search and chat-UI checks on the SEC data (see "Next").
+- The pacer is per process (README).
+- The earlier test data, the Gate 3 decision, and the user's own checks are still open.
 
 ### 2026-12-12 (Gemini quota, per-task models, faster answers)
 **Found** (with a per-question timing log, `ask timing: …`, now permanent in `chat/service.ts`):

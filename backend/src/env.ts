@@ -20,15 +20,18 @@ const schema = z.object({
   GEMINI_API_KEY: z.string().optional(),
   // One model per task, so each task uses its own free-tier daily quota (see
   // README, "AI models and limits").
-  // The model that reads PDFs and writes summaries. Unset: GEMINI_MODEL, then
-  // gemini-3.8-flash.
-  GEMINI_PARSE_MODEL: z.string().min(1).optional(),
+  // The model that reads PDFs and writes summaries. A Flash-Lite model (500
+  // requests a day on the free tier, against 3.8 Flash's 20) that is not the
+  // chat model, so uploads never use up chat's quota. On the SEC tables test it
+  // kept every number, header and footnote (README, "AI models and limits").
+  // For harder documents set it to gemini-3.8-flash (20 a day).
+  GEMINI_PARSE_MODEL: z.string().min(1).default("gemini-3.1-flash-lite"),
   // The model that answers chat questions. A Flash-Lite model: it answered
   // the sample questions in 0.6–1.4 s with valid citations, where Flash took
   // about a minute (README, "AI models and limits").
   GEMINI_CHAT_MODEL: z.string().min(1).default("gemini-3.5-flash-lite"),
-  // Older name for the parse model, still read when GEMINI_PARSE_MODEL is unset.
-  GEMINI_MODEL: z.string().min(1).optional(),
+  // No longer used (it was the parse model). Read only to warn at startup.
+  GEMINI_MODEL: z.string().optional(),
   // Prepended to every pg-boss queue name. The test launcher sets it so test
   // jobs can never be picked up by a dev worker.
   QUEUE_PREFIX: z.string().regex(/^[a-z0-9-]*$/).default(""),
@@ -51,7 +54,10 @@ if (!parsed.success) {
   process.exit(1);
 }
 
-export const env = {
-  ...parsed.data,
-  GEMINI_PARSE_MODEL: parsed.data.GEMINI_PARSE_MODEL ?? parsed.data.GEMINI_MODEL ?? "gemini-3.8-flash",
-};
+export const env = parsed.data;
+
+// An old .env may still set GEMINI_MODEL, which once chose the parse model.
+// Say it's ignored, so nobody thinks they're parsing with that model.
+if (env.GEMINI_MODEL) {
+  console.warn(`GEMINI_MODEL is no longer used; set GEMINI_PARSE_MODEL instead (now using ${env.GEMINI_PARSE_MODEL}).`);
+}

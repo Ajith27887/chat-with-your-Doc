@@ -62,7 +62,7 @@ The threshold is not used alone. The answer step combines it with a strict full-
 | `DELETE /conversations/:id` | Deletes it with its messages and citations. |
 | `GET /conversations/citations/:chunkId` | Returns one cited chunk for the citation panel: its text, kind (text or table), pages, version, whether that version is still active, and the version's warnings. Another user's chunk, or a deleted one, returns 404. |
 
-Asking is limited to 20 questions a minute per user, so one account can't run up the AI bill. The limit is in memory, so it applies per server process.
+Asking is limited to 10 questions a minute per user, so one account can't run up the AI bill. That's below the chat model's own limit (15 a minute per project on the free tier), so a user sees "Too many questions, wait a moment" before any provider 429. The limit is in memory, so it applies per server process.
 
 ### Three gates against wrong answers
 
@@ -113,7 +113,39 @@ Everything runs on one Google AI Studio key, `GEMINI_API_KEY`, with one model pe
 | --- | --- | --- |
 | Embedding chunks and questions | fixed (`src/embeddings/config.ts`) | `gemini-embedding-2` |
 | Answering chat questions | `GEMINI_CHAT_MODEL` | `gemini-3.5-flash-lite` |
-| Reading PDFs and writing summaries | `GEMINI_PARSE_MODEL` (older name `GEMINI_MODEL` still works) | `gemini-3.8-flash` |
+| Reading PDFs and writing summaries | `GEMINI_PARSE_MODEL` | `gemini-3.1-flash-lite` (set `gemini-3.8-flash` for harder documents) |
+
+`GEMINI_MODEL`, the old name for the parse model, is no longer read. If it's still set, the server prints "GEMINI_MODEL is no longer used; set GEMINI_PARSE_MODEL instead" at startup, so nobody thinks they're parsing with that model.
+
+### Why chat and parsing use different models
+
+Each model has its own daily quota. If chat and parsing shared one, a single large upload could use up the requests chat needs for the rest of the day. So they run on different Flash-Lite models: chat on `gemini-3.5-flash-lite` (frequent questions that need speed) and parsing on `gemini-3.1-flash-lite` (only during uploads). `gemini-3.1-flash-lite` sometimes leaves out the `[1]` markers in answers, but that only matters for chat, not for turning PDF pages into markdown. An upload costs about pages ÷ 20 + 1 parse requests (20 pages per request, plus the summary).
+
+`gemini-3.8-flash` is kept as an option (`GEMINI_PARSE_MODEL=gemini-3.8-flash`) for documents with harder layouts. It isn't the default because its free tier allows only 20 requests a day, which is one or two large uploads.
+
+### The parsing test (SEC filing)
+
+Lumentum Holdings' 10-Q for the quarter ended September 26, 2026 (80 pages, from the company's investor-relations site), cut down to 12 pages of tables: the five financial statements, earnings per share, and four note pages. It includes a cash-flow statement that continues onto a second page without repeating its column header. Each run's chunks were compared with the PDF's text layer, number by number, page by page.
+
+| Model | Every number kept | Headers | Continued table | Text under tables |
+| --- | --- | --- | --- | --- |
+| `gemini-3.1-flash-lite` | yes | all named | repeats the full header | kept (after the footnote rule) |
+| `gemini-3.5-flash-lite` | yes | stacked headers left in the body | repeats only "Three Months Ended" | kept |
+
+The first runs showed two header problems in both models. Stacked headings ("Three Months Ended" above "September 26, 2026") left the dates in the table body, and the continued table had an empty header row. Either way, rows lose their column names once a table is split into chunks. Three rules in the parser prompt (`PARSER_SYSTEM` in `src/ingest/gemini.ts`) fixed these for `gemini-3.1-flash-lite`:
+
+- combine stacked headings into one header row;
+- repeat the header row when a table continues from the previous page;
+- keep the footnotes under a table. Without this rule it dropped them; with it, every number on all 12 pages was kept.
+
+`chat:live` on the result answered table questions from page 1, page 3, the continued table on page 5 and a footnote on page 11, each with the right citation in 1.7–2.1 s, and refused the off-topic question.
+
+The full 80-page filing took 352 s: 185 chunks, 58 of them tables, with no 429s. Two limits showed:
+
+- **Pages 61–80:** the model refused them with `RECITATION`, Gemini's filter against repeating published text word for word. They fell back to the text layer with a warning, as designed.
+- **Page 15:** left out of its 20-page batch, so it was also read from the text layer.
+
+Both come back as warnings on the document, so the user can see them.
 
 ### Why a Flash-Lite model answers
 
@@ -129,7 +161,21 @@ With `gemini-3.5-flash-lite`, `chat:live` answers each question in 1.3–1.9 s e
 
 ### Free-tier limits
 
-On the free tier, Google limited each generation model to **20 requests a day per project** (from the `quotaValue` in its 429 responses). That's about 20 answers a day, and PDF reading and summaries count against the parse model's own 20. The limits that apply to your project are listed on AI Studio's rate-limit page.
+Limits are per project, for each model. The ones that apply to your project are listed on AI Studio's rate-limit page:
+
+| Model | Per minute | Per day |
+| --- | --- | --- |
+| `gemini-3.8-flash` | — | 20 requests (from the `quotaValue` in its 429 responses) |
+| `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite` | 15 requests | 500 requests |
+| `gemini-embedding-2` | 100 requests, 30K tokens | 1,000 requests |
+
+So on the free tier, chat allows about 500 answers a day. The app's own limit of 10 questions a minute per user keeps a single user under the 15-a-minute model limit.
+
+**Embeddings are the bottleneck for uploads.** Each text seems to count as one request, even inside a batch (ingestion once peaked at exactly 100 a minute). So ingestion embeds at a steady pace instead of sending batches and waiting for 429s: at most 80 texts and 22K estimated tokens a minute (`EMBEDDING_PACE` in `src/embeddings/config.ts`). Tokens are estimated as characters ÷ 3, not the usual ÷ 4 for prose, because financial tables (numbers, pipes, short labels) use more tokens per character, and ingestion once reached 36.9K tokens a minute. The margin under 100 / 30K leaves room for question embeddings, which aren't paced, so chat never waits behind an upload.
+
+- **A large report takes minutes to embed.** A 200-page report (about 218 chunks of roughly 800 tokens) takes about 6–7 minutes on the free tier. That's acceptable: the documents list shows "processing", and the previous version keeps answering until the new one is ready.
+- **About 4–5 large documents a day.** The 1,000-a-day embedding limit covers about 4–5 documents of that size on the free tier.
+- **One process at a time.** The pacer is in memory, so each process has its own. The dev server and an `ingest:live` script embedding at the same time can together go over the limit, even though each stays under 80 a minute on its own. Don't run them together. A pacer shared through Postgres would fix this, but isn't worth building for this project.
 
 When a limit stops a question, the page says so, so it isn't mistaken for a bug:
 

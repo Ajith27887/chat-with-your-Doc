@@ -22,7 +22,7 @@ import { chunks, documentVersions, users } from "../db/schema.js";
 import { absoluteUploadPath } from "../documents/storage.js";
 import { checkStorageBinding, getInstanceId, INSTANCE_FILE } from "../documents/storage-binding.js";
 import { env } from "../env.js";
-import { createBatchedEmbedder, type BatchCall } from "../ingest/embed.js";
+import { createBatchedEmbedder, estimateTokens, RatePacer, type BatchCall } from "../ingest/embed.js";
 import { EMBEDDING_DIM } from "../embeddings/config.js";
 import { processVersion } from "../ingest/process-version.js";
 import { type Embedder, ModelUnavailableError, type PdfLlmParser, type ProcessDeps } from "../ingest/types.js";
@@ -353,6 +353,73 @@ try {
       "…each output in its own input order",
       outA.every((v, i) => v[0] === fakeVector(texts[i]!)[0]) && outB.every((v, i) => v[0] === fakeVector(textsB[i]!)[0]),
     );
+
+    // Pacing (a fake clock): calls stay under the per-minute text and token
+    // limits by waiting, not by getting 429s.
+    let clock = 0;
+    const fakeTime = { now: () => clock, sleep: async (ms: number) => void (clock += ms) };
+    const callLog: { at: number; texts: number; tokens: number }[] = [];
+    const logged: BatchCall = async (batch) => {
+      callLog.push({ at: clock, texts: batch.length, tokens: batch.reduce((n, t) => n + estimateTokens(t), 0) });
+      return batch.map(fakeVector);
+    };
+    // The most texts and tokens sent in any 60 s window.
+    const peak = () => {
+      let texts = 0;
+      let tokens = 0;
+      for (const c of callLog) {
+        const inWindow = callLog.filter((d) => d.at >= c.at && d.at < c.at + 60_000);
+        texts = Math.max(texts, inWindow.reduce((n, d) => n + d.texts, 0));
+        tokens = Math.max(tokens, inWindow.reduce((n, d) => n + d.tokens, 0));
+      }
+      return { texts, tokens };
+    };
+
+    const paced = createBatchedEmbedder(logged, {
+      batchSize: 10,
+      pacer: new RatePacer({ maxTextsPerMinute: 80, maxTokensPerMinute: 1_000_000, ...fakeTime }),
+    });
+    const many = Array.from({ length: 200 }, (_, i) => `chunk ${i}`);
+    const pacedOut = await paced(many);
+    check("pacing: 200 texts at 80 a minute → sent over 3 windows (last call at 120 s)",
+      callLog.length === 20 && callLog.at(-1)!.at === 120_000, `${callLog.length} calls, last at ${callLog.at(-1)?.at}`);
+    check("pacing: no 60 s window has more than 80 texts", peak().texts <= 80, JSON.stringify(peak()));
+    check("pacing: results stay in input order", pacedOut.every((v, i) => v[0] === fakeVector(many[i]!)[0]));
+
+    clock = 0;
+    callLog.length = 0;
+    const tokenPaced = createBatchedEmbedder(logged, {
+      batchSize: 10,
+      pacer: new RatePacer({ maxTextsPerMinute: 1000, maxTokensPerMinute: 2_500, ...fakeTime }),
+    });
+    // 300 characters ≈ 100 tokens at chars / 3, so a batch of 10 is 1,000 tokens.
+    await tokenPaced(Array.from({ length: 50 }, (_, i) => `${i}`.padEnd(300, "x")));
+    check("pacing: tokens are estimated as chars / 3", estimateTokens("x".repeat(300)) === 100 && estimateTokens("x".repeat(301)) === 101);
+    check("pacing: the token limit holds too (2 batches of 1,000 tokens a minute)",
+      peak().tokens <= 2_500 && callLog.map((c) => c.at).join(",") === "0,0,60000,60000,120000", callLog.map((c) => c.at).join(","));
+
+    clock = 0;
+    callLog.length = 0;
+    const bigPacer = new RatePacer({ maxTextsPerMinute: 80, maxTokensPerMinute: 2_500, ...fakeTime });
+    const big = createBatchedEmbedder(logged, { batchSize: 10, pacer: bigPacer });
+    await big(["x".repeat(9_000)]); // 3,000 tokens: more than a whole window allows
+    await big(["small"]);
+    check("pacing: a batch over the limit goes alone into an empty window; the next one waits for the window",
+      callLog.length === 2 && callLog[0]!.at === 0 && callLog[1]!.at === 60_000, callLog.map((c) => c.at).join(","));
+
+    clock = 0;
+    callLog.length = 0;
+    let failedOnce = false;
+    const retryPacer = new RatePacer({ maxTextsPerMinute: 80, maxTokensPerMinute: 1_000_000, ...fakeTime });
+    const flaky: BatchCall = async (batch) => {
+      if (!failedOnce) {
+        failedOnce = true;
+        throw Object.assign(new Error("429"), { status: 429, retryAfter: 0 });
+      }
+      return logged(batch);
+    };
+    await createBatchedEmbedder(flaky, { batchSize: 10, pacer: retryPacer, sleep: async () => {} })(["a", "b", "c"]);
+    check("pacing: a retry reserves again (the failed call's 3 texts count too)", retryPacer.usage().texts === 6, JSON.stringify(retryPacer.usage()));
   }
 
   console.log("PDF with no text");

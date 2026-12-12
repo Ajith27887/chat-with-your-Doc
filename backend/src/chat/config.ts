@@ -12,7 +12,10 @@ export const TITLE_MAX_CHARS = 80;
 export const HISTORY_TURNS = 3;
 
 // Questions per user per window, so one account can't run up the AI bill.
-export const RATE_LIMIT = { max: 20, windowMs: 60_000 };
+// Below the chat model's own limit (Flash-Lite: 15 a minute per project), so a
+// user sees the app's "Too many questions, wait a moment" before any provider
+// 429.
+export const RATE_LIMIT = { max: 10, windowMs: 60_000 };
 
 // A citation's quote must be at least this long (after normalizing), so a
 // quote like "the" can't pass as evidence.

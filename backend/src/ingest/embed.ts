@@ -1,5 +1,5 @@
 import { GoogleGenAI } from "@google/genai";
-import { EMBEDDING_CONFIG, EMBEDDING_DIM, EMBEDDING_MODEL } from "../embeddings/config.js";
+import { EMBEDDING_CONFIG, EMBEDDING_DIM, EMBEDDING_MODEL, EMBEDDING_PACE } from "../embeddings/config.js";
 import { env } from "../env.js";
 import { classifyGeminiError, retryAfterMs, statusOf } from "../gemini-errors.js";
 import type { Embedder } from "./types.js";
@@ -18,7 +18,75 @@ export type BatchOptions = {
   baseDelayMs?: number;
   maxDelayMs?: number;
   sleep?: (ms: number) => Promise<void>;
+  // Keeps the calls under per-minute limits; every call (retries too)
+  // reserves its texts and estimated tokens first.
+  pacer?: RatePacer;
 };
+
+export function estimateTokens(text: string, charsPerToken: number = EMBEDDING_PACE.charsPerToken): number {
+  return Math.ceil(text.length / charsPerToken);
+}
+
+export type PacerOptions = {
+  maxTextsPerMinute: number;
+  maxTokensPerMinute: number;
+  windowMs?: number;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+};
+
+// A sliding one-minute window over texts and tokens sent. reserve() waits
+// until a batch fits under both limits, then records it. Reservations are
+// served in order, so concurrent batches can't both slip into the last room.
+// A batch bigger than a whole window's limit is let through alone, once the
+// window is empty (nothing better is possible).
+export class RatePacer {
+  private sent: { at: number; texts: number; tokens: number }[] = [];
+  private queue: Promise<void> = Promise.resolve();
+  private readonly windowMs: number;
+  private readonly now: () => number;
+  private readonly sleep: (ms: number) => Promise<void>;
+
+  constructor(private readonly opts: PacerOptions) {
+    this.windowMs = opts.windowMs ?? 60_000;
+    this.now = opts.now ?? Date.now;
+    this.sleep = opts.sleep ?? realSleep;
+  }
+
+  reserve(texts: number, tokens: number): Promise<void> {
+    const turn = this.queue.then(() => this.waitAndRecord(texts, tokens));
+    this.queue = turn.catch(() => {});
+    return turn;
+  }
+
+  // Texts and tokens recorded in the current window (for tests and logs).
+  usage(): { texts: number; tokens: number } {
+    this.prune(this.now());
+    return {
+      texts: this.sent.reduce((n, e) => n + e.texts, 0),
+      tokens: this.sent.reduce((n, e) => n + e.tokens, 0),
+    };
+  }
+
+  private prune(now: number) {
+    this.sent = this.sent.filter((e) => now - e.at < this.windowMs);
+  }
+
+  private async waitAndRecord(texts: number, tokens: number) {
+    for (;;) {
+      const now = this.now();
+      this.prune(now);
+      const used = this.usage();
+      const empty = this.sent.length === 0;
+      if (empty || (used.texts + texts <= this.opts.maxTextsPerMinute && used.tokens + tokens <= this.opts.maxTokensPerMinute)) {
+        this.sent.push({ at: now, texts, tokens });
+        return;
+      }
+      // Wait until the oldest batch leaves the window, then check again.
+      await this.sleep(Math.max(1, this.sent[0]!.at + this.windowMs - now));
+    }
+  }
+}
 
 const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
 
@@ -46,6 +114,7 @@ export function createBatchedEmbedder(call: BatchCall, opts: BatchOptions = {}):
     baseDelayMs = 1000,
     maxDelayMs = 60_000,
     sleep = realSleep,
+    pacer,
   } = opts;
 
   // A process-wide limit: a slot is held only while a call is in flight, not
@@ -67,6 +136,7 @@ export function createBatchedEmbedder(call: BatchCall, opts: BatchOptions = {}):
   async function withRetry(batch: string[]): Promise<number[][]> {
     for (let attempt = 0; ; attempt++) {
       try {
+        await pacer?.reserve(batch.length, batch.reduce((n, t) => n + estimateTokens(t), 0));
         const vectors = await limited(() => call(batch));
         if (vectors.length !== batch.length) {
           throw new Error(`expected ${batch.length} embeddings, got ${vectors.length}`);
@@ -116,8 +186,16 @@ export const geminiBatchCall: BatchCall = async (batch) => {
   return (res.embeddings ?? []).map((e) => e.values ?? []);
 };
 
-export const geminiEmbedder: Embedder = createBatchedEmbedder(geminiBatchCall);
+// Ingestion: paced under the free tier's per-minute limits (EMBEDDING_PACE).
+export const geminiEmbedder: Embedder = createBatchedEmbedder(geminiBatchCall, {
+  batchSize: EMBEDDING_PACE.batchSize,
+  pacer: new RatePacer({
+    maxTextsPerMinute: EMBEDDING_PACE.textsPerMinute,
+    maxTokensPerMinute: EMBEDDING_PACE.tokensPerMinute,
+  }),
+});
 
 // For a question someone is waiting on: one retry, after at most 5 s, instead
-// of the ingest embedder's five retries of up to a minute each.
+// of the ingest embedder's five retries of up to a minute each. Not paced, so
+// chat never waits behind an upload; the pace leaves room for it.
 export const geminiQuestionEmbedder: Embedder = createBatchedEmbedder(geminiBatchCall, { retries: 1, maxDelayMs: 5_000 });
