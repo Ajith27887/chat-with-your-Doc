@@ -3,7 +3,7 @@
 Needs Docker with Compose v2.24 or newer, and ports 3000 and 4000 free.
 
 ```bash
-git clone https://github.com/Ajith27887/chat-with-your-Doc.git chat-with-your-doc
+git clone https://github.com/Ajith27887/chat-with-your-Doc.git 
 cd chat-with-your-doc
 cp .env.example .env        # then edit .env: set GEMINI_API_KEY and JWT_SECRET
 docker compose up --build
